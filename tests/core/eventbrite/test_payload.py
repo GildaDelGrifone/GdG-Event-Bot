@@ -8,6 +8,7 @@ from core.eventbrite.payload import (
     event_name,
     event_payload,
     event_start_end,
+    event_summary,
     order_cancel_url,
     order_url,
     ticket_quantity,
@@ -176,6 +177,17 @@ class TestMisc(unittest.TestCase):
         self.assertEqual(order_url("15944085263"), "https://www.eventbrite.com/organizations/orders/15944085263")
         self.assertEqual(order_cancel_url("2003659307927", "15944085263"),
                          "https://www.eventbrite.com/order-cancel?eid=2003659307927&oid=15944085263&aid=")
+
+
+class TestHiddenLinks(unittest.TestCase):
+    def test_description_keeps_links_and_summary_is_plain(self):
+        event = {"title": "Corso", "system": "Pittura", "host": "@m", "max_seats": 10,
+                 "extra_info": '• Iscrizioni: <a href="https://f.it">modulo</a>\n• Quota & materiali',
+                 "description": 'Leggi <a href="https://x.it">qui</a> <3'}
+        body = description_modules(event)[0]["data"]["body"]["text"]
+        self.assertIn('<p>• Iscrizioni: <a href="https://f.it">modulo</a></p><p>• Quota &amp; materiali</p>', body)
+        self.assertIn('<p>Leggi <a href="https://x.it">qui</a> &lt;3</p>', body)
+        self.assertEqual(event_summary(event), "Leggi qui <3")
 
 
 if __name__ == "__main__":

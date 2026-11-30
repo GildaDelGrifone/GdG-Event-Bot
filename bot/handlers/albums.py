@@ -6,6 +6,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from utils.image_utils import create_collage_from_bytes
+from utils.rich_text import message_html
 from bot.common.media import download_first_image, download_media_bytes
 from bot.handlers.extraction import handle_event_extraction
 
@@ -66,7 +67,7 @@ async def cache_admin_media_group(update: Update, context: ContextTypes.DEFAULT_
     })
     entry["last_received"] = now
 
-    caption = getattr(msg, "caption", None)
+    caption = message_html(msg)  # with its hidden links
     if caption:
         entry["captions"][msg.message_id] = caption
 
@@ -217,7 +218,7 @@ async def buffer_media_group_message(message, context, is_public_channel):
     group["last_received"] = now
     group["messages"].append(message)
 
-    text = message.text or message.caption
+    text = message_html(message)
     if text and not group["text"]:
         group["text"] = text
 

@@ -12,7 +12,7 @@ from utils.image_utils import create_story_image
 from utils.night_images import restore_image_file
 from utils.templates.approval import (
     APPROVED_SUFFIX, CANCELLED_SUFFIX, DELETED_SUFFIX, DISCARDED_SUFFIX, POPUP_ALREADY_CANCELLED, POPUP_ALREADY_DELETED,
-    POPUP_CANCELLATION_ABORTED, POPUP_DELETE_EB_BUSY, POPUP_DELETE_EB_ORDERS_OPEN, POPUP_DELETE_ONLY_CANCELLED,
+    POPUP_CANCELLATION_ABORTED, POPUP_EB_ONLY_ADMIN_ONLY, POPUP_DELETE_EB_BUSY, POPUP_DELETE_EB_ORDERS_OPEN, POPUP_DELETE_ONLY_CANCELLED,
     POPUP_DELETION_ABORTED, format_cancel_done, format_delete_db_failed, format_delete_done, format_eb_cancel_done,
     format_delete_eventbrite_failed, format_event_deleted_report,
     POPUP_LOADING_LOGO, POPUP_NOTHING_TO_CANCEL_ON_EVENTBRITE, POPUP_REACTIVATED, POPUP_RESTORE_GONE, POPUP_RESTORED,
@@ -202,6 +202,11 @@ async def handle_publish_event_with_eventbrite(query, context, payload):
 async def handle_publish_eventbrite_only(query, context, payload):
     event_id = int(payload)
     if await _refuse_stale_card(query, event_id):
+        return
+    event = get_event(event_id)
+    if event and event.get('admin_only_booking'):
+        # It would be approved with no channel post, then refused by Eventbrite: published nowhere
+        await query.answer(POPUP_EB_ONLY_ADMIN_ONLY, show_alert=True)
         return
     await query.answer()
     logger.info(f"{describe_user(query.from_user)} approved event #{event_id} on Eventbrite only.")

@@ -13,6 +13,7 @@ from bot.common.messages import (
     with_html_fallback,
 )
 from tests.support.telegram import callback_update, make_bot, make_message
+from utils.rich_text import visible_length
 
 
 class TestSmallHelpers(unittest.TestCase):
@@ -22,7 +23,7 @@ class TestSmallHelpers(unittest.TestCase):
 
     def test_truncate_caption(self):
         self.assertEqual(truncate_caption("a" * 1024), "a" * 1024)
-        self.assertEqual(truncate_caption("a" * 2000), "a" * 1020 + "...")
+        self.assertEqual(truncate_caption("a" * 2000), "a" * 1021 + "...")
 
     def test_private_chat_link(self):
         self.assertEqual(private_chat_link("-100123", 9, "Admin", "Admin msg"), '<a href="https://t.me/c/123/9">Admin</a>')
@@ -60,7 +61,7 @@ class TestEditCard(unittest.IsolatedAsyncioTestCase):
     async def test_photo_card_edits_truncated_caption(self):
         _update, query = callback_update("x", text=None, caption="old", photo=True)
         await edit_card(query, "a" * 2000, reply_markup=None)
-        query.edit_message_caption.assert_awaited_once_with(caption="a" * 1020 + "...", reply_markup=None)
+        query.edit_message_caption.assert_awaited_once_with(caption="a" * 1021 + "...", reply_markup=None)
         query.edit_message_text.assert_not_called()
 
     async def test_text_card_edits_text(self):
@@ -91,6 +92,19 @@ class TestSendWithReplyFallback(unittest.IsolatedAsyncioTestCase):
         log = MagicMock()
         self.assertFalse(await send_with_reply_fallback(bot, 1, "hi", log=log))
         log.error.assert_called_once()
+
+
+class TestTruncateCaptionWithLinks(unittest.TestCase):
+    def test_a_link_at_the_cut_point_stays_well_formed(self):
+        link = '<a href="https://f.it/?a=1&amp;b=2">modulo d\'iscrizione</a>'
+        for prefix_len in range(1005, 1025):
+            with self.subTest(prefix_len=prefix_len):
+                text = "<b>" + "x" * prefix_len + "</b> &amp; " + link + " fine"
+                cut = truncate_caption(text)
+                self.assertLessEqual(visible_length(cut), 1024)
+                self.assertEqual(cut.count("<a "), cut.count("</a>"))
+                self.assertEqual(cut.count("<b>"), cut.count("</b>"))
+                self.assertRegex(cut, r"\.\.\.(</\w+>)*$")
 
 
 if __name__ == "__main__":

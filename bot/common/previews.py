@@ -3,7 +3,8 @@ import logging
 from core import config
 from core.ai_parser import GEMINI_DEPLETED_ALERT
 from utils.date_utils import validate_event_date_anomalies
-from utils.templates.approval import format_caption_limit_warning, format_date_anomaly_warning
+from utils.rich_text import visible_length
+from utils.templates.approval import ADMIN_ONLY_BOOKING_NOTE, format_caption_limit_warning, format_date_anomaly_warning
 from telegram.error import BadRequest, NetworkError
 
 from utils.templates.approval import PREVIEW_IMAGE_NOT_DELIVERED
@@ -22,8 +23,10 @@ def date_anomaly_warning(event, raw_text=None):
 
 def build_admin_warning_block(event, final_text, has_image, raw_text=None, check_date_anomalies=True):
     block = date_anomaly_warning(event, raw_text=raw_text) if check_date_anomalies else ""
-    if has_image and len(final_text) > CAPTION_LIMIT:
-        block = format_caption_limit_warning(len(final_text), CAPTION_LIMIT) + block
+    if has_image and visible_length(final_text) > CAPTION_LIMIT:
+        block = format_caption_limit_warning(visible_length(final_text), CAPTION_LIMIT) + block
+    if event.get('admin_only_booking'):
+        block = ADMIN_ONLY_BOOKING_NOTE + block
     return block
 
 

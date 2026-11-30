@@ -115,6 +115,15 @@ BUTTON_SOLD_OUT = "🚫 Esauriti"
 BUTTON_BOOK = "➕ Prenota"
 
 
+# Public button of an event where only admins add people (paid bookings)
+BUTTON_ADMIN_ONLY_BOOKING = "🔒 Iscrizioni tramite admin"
+
+
+def format_admin_only_toggle_button(admin_only):
+    """✏️ Modifica: toggles who can book; shows the current mode."""
+    return "🔒 Iscrizioni: solo admin → libere" if admin_only else "🔓 Iscrizioni: libere → solo admin"
+
+
 BUTTON_LIST = "👥 Lista"
 
 

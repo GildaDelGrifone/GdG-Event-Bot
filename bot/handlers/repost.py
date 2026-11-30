@@ -8,6 +8,7 @@ from telegram.ext import ContextTypes
 
 from core.db import get_event, get_scheduled_event, next_scheduled_occurrence
 from utils.date_utils import parse_user_date
+from utils.rich_text import message_html
 from bot.common.auth import admin_only, describe_user
 from bot.common.media import read_image_file
 from bot.common.messages import command_argument, command_tokens, resolve_message
@@ -29,7 +30,7 @@ async def extract_repost_content(update: Update):
         return None, None, None
 
     target_msg = message.reply_to_message or message
-    text = target_msg.text or target_msg.caption
+    text = message_html(target_msg) or None  # with its hidden links, also for the scheduled templates
     image_bytes = await extract_image_bytes_from_update(update)
 
     ev_id = extract_event_id_from_reply(target_msg)

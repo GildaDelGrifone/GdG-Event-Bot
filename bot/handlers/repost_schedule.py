@@ -18,6 +18,7 @@ from core.db import (
 )
 from core.db.scheduled import MAX_ADVANCE_DAYS
 from utils.date_utils import parse_user_date, format_standard_event_date
+from utils.rich_text import to_plain
 from utils.templates.common import NO_TEXT_IN_REPLIED_MESSAGE
 from utils.templates.reposts import (
     REPOST_UPDATE_REMINDER, SCHEDULE_ADVANCE_UPDATED_PREFIX, SCHEDULE_DATE_UPDATED_PREFIX, SCHEDULE_INVALID_ADVANCE, SCHEDULE_INVALID_DATE, SCHEDULE_INVALID_DATE_FOR_EXISTING,
@@ -55,7 +56,7 @@ def _scheduled_title(text, target_msg):
     ev = get_event(ev_id) if ev_id else None
     if ev and ev.get('title'):
         return ev['title']
-    return text.strip().split("\n")[0][:50]
+    return to_plain(text).strip().split("\n")[0][:50]
 
 
 def _split_advance(tokens):

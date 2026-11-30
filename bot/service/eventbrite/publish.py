@@ -12,7 +12,7 @@ from core.eventbrite import (
 from bot.state import runtime_state
 from utils.templates.common import format_event_id_not_found
 from utils.templates.eventbrite import (
-    EVENTBRITE_CANCELLED_CANNOT_REACTIVATE, EVENTBRITE_MUST_BE_APPROVED, NOT_CONFIGURED, format_eb_already_published,
+    EVENTBRITE_ADMIN_ONLY_REFUSED, EVENTBRITE_CANCELLED_CANNOT_REACTIVATE, EVENTBRITE_MUST_BE_APPROVED, NOT_CONFIGURED, format_eb_already_published,
     format_eb_error, format_eb_logo_not_uploaded, format_eb_publish_failed, format_eb_publish_in_progress,
     format_eb_published,
 )
@@ -80,6 +80,10 @@ async def publish_event_to_eventbrite(context, event_id, admin_chat_id):
         return
     if event.get('status') != 'approved':
         await notify_admin(context, admin_chat_id, EVENTBRITE_MUST_BE_APPROVED, event_id=event_id)
+        return
+    if event.get('admin_only_booking') and not event.get('eventbrite_event_id'):
+        # Anyone could book it on Eventbrite; an event already linked keeps its sync
+        await notify_admin(context, admin_chat_id, EVENTBRITE_ADMIN_ONLY_REFUSED, event_id=event_id)
         return
 
     eb_status = event.get('eventbrite_status')

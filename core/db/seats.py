@@ -5,17 +5,23 @@ from core.db.reservations import NAME_MATCH_SQL, NOT_EVENTBRITE_SQL, clean_usern
 EVENT_NOT_FOUND = "Evento non trovato."
 EVENT_CANCELLED = "Evento annullato."
 EVENTBRITE_RESERVATION = "Prenotazione Eventbrite: gestiscila dalla dashboard Eventbrite."
+ADMIN_ONLY_BOOKING = "Iscrizioni gestite dagli admin: trovi chi contattare nei Dettagli del post."
 
 
 def _load_seat_state(cur, event_id, cancelled_message=EVENT_CANCELLED):
     """Returns (event_row, None) or (None, error_message); cancelled events are rejected unless cancelled_message is None."""
-    cur.execute('SELECT booked_seats, max_seats, status FROM events WHERE id = ?', (event_id,))
+    cur.execute('SELECT booked_seats, max_seats, status, admin_only_booking FROM events WHERE id = ?', (event_id,))
     ev = cur.fetchone()
     if not ev:
         return None, EVENT_NOT_FOUND
     if cancelled_message and ev['status'] == 'cancelled':
         return None, cancelled_message
     return ev, None
+
+
+def is_admin_only(ev):
+    """True for events where only admins add and remove people (paid bookings handled by an organiser)."""
+    return bool(ev and ev['admin_only_booking'])
 
 
 def _booked(ev):
@@ -51,6 +57,8 @@ def book_seat(event_id, user_id, username=None, full_name=None):
         ev, error = _load_seat_state(cur, event_id)
         if error:
             return False, error
+        if is_admin_only(ev):
+            return False, ADMIN_ONLY_BOOKING
         booked, capacity = _booked(ev), _capacity(ev)
         if capacity is not None and booked >= capacity:
             return False, "Nessun posto disponibile."
@@ -89,6 +97,8 @@ def unbook_seat(event_id, user_id, username=None):
         ev, error = _load_seat_state(cur, event_id)
         if error:
             return False, error
+        if is_admin_only(ev):
+            return False, ADMIN_ONLY_BOOKING
 
         name = clean_username(username)
         cur.execute(

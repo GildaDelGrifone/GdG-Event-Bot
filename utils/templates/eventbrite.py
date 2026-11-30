@@ -17,6 +17,8 @@ NOT_CONFIGURED = "❌ Eventbrite non configurato"
 DATE_NOT_UPDATED = "⚠️ Evento #{id}: data non aggiornata su Eventbrite ({reason})."
 
 
+EVENTBRITE_ADMIN_ONLY_REFUSED = ("❌ Eventbrite: le iscrizioni a questo evento sono solo tramite admin, su Eventbrite chiunque "
+                                 "potrebbe prenotare. Riattiva le iscrizioni libere con /event_edit_booking libere.")
 EVENTBRITE_MUST_BE_APPROVED = "❌ Eventbrite: l'evento deve essere pubblicato su Telegram (stato: approvato)."
 
 

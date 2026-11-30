@@ -8,6 +8,9 @@ from bot.keyboards import (
     get_cancel_confirmation_keyboard,
     get_cancelled_event_keyboard,
     get_delete_confirmation_keyboard,
+    get_edit_menu_keyboard,
+    get_event_mine_keyboard,
+    get_reminder_keyboard,
     get_eventbrite_cancel_confirmation_keyboard,
     get_event_booking_keyboard,
     get_schedule_repost_keyboard,
@@ -241,6 +244,41 @@ class TestCommandConfirmationKeyboards(unittest.TestCase):
                          ["eb_cancel_do_5_cmd", "cancel_abort_5_cmd"])
         self.assertEqual(self.callbacks(get_delete_confirmation_keyboard(5, from_command=True)),
                          ["delete_confirm_5_cmd", "delete_abort_5_cmd"])
+
+
+
+class TestAdminOnlyBookingKeyboards(TempDBMixin, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.event_id = create_deep_link_event()
+        db.update_event_field(self.event_id, "admin_only_booking", 1)
+        self.event = db.get_event(self.event_id)
+
+    def test_public_post_has_no_booking_or_release_button(self):
+        row = get_event_booking_keyboard(self.event_id, event=self.event, bot_username="GdG_Event_bot").inline_keyboard[0]
+        self.assertEqual([(b.text, b.callback_data) for b in row],
+                         [("🔒 Iscrizioni tramite admin", f"adminbook_{self.event_id}"), ("👥 Lista", None)])
+
+    def test_a_full_admin_only_event_still_shows_the_info_button(self):
+        event = {**self.event, "booked_seats": 4, "max_seats": 4}
+        row = get_event_booking_keyboard(self.event_id, event=event, bot_username="GdG_Event_bot").inline_keyboard[0]
+        self.assertEqual([b.callback_data for b in row], [f"adminbook_{self.event_id}", None])
+
+    def test_private_chat_buttons_drop_the_release(self):
+        event = {**self.event, "date": "10-12-2099 21:00", "normalized_date": "10-12-2099"}
+        reminder = get_reminder_keyboard(event)
+        self.assertNotIn(f"dmunbook_{self.event_id}", [b.callback_data for row in reminder.inline_keyboard for b in row])
+        mine = get_event_mine_keyboard([event])
+        self.assertNotIn(f"mineunbook_{self.event_id}", [b.callback_data for row in mine.inline_keyboard for b in row])
+
+    def test_edit_menu_toggle_shows_the_current_mode(self):
+        labels = {b.callback_data: b.text for row in get_edit_menu_keyboard(self.event).inline_keyboard for b in row}
+        self.assertEqual(labels[f"editadminbook_{self.event_id}"], "🔒 Iscrizioni: solo admin → libere")
+
+    def test_approved_card_does_not_offer_eventbrite(self):
+        with eventbrite_credentials():
+            kb = get_approved_event_keyboard(self.event_id, self.event)
+        self.assertNotIn(f"eb_publish_{self.event_id}", [b.callback_data for row in kb.inline_keyboard for b in row])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
+import html
 import unittest
 from unittest.mock import AsyncMock, patch
 
 import core.db as db
-from bot.handlers.albums import admin_media_groups, media_groups
+from bot.handlers.albums import admin_media_groups, cache_admin_media_group, media_groups
 from bot.handlers.ingestion import manual_trigger_command, process_message
 from core.ai_parser import GeminiQuotaError
 from tests.support.config import as_admin_chat
@@ -15,6 +16,7 @@ from tests.support.telegram import (
     make_message,
     make_update,
     telegram_photo,
+    text_link,
 )
 
 PUBLIC_CHANNEL_ID = "-100123456789"
@@ -64,7 +66,7 @@ class TestDeferredMessageDeletion(TempDBMixin, unittest.IsolatedAsyncioTestCase)
              patch("bot.handlers.extraction.parse_event_message", return_value=non_event_data) as mock_parser:
             await process_message(make_update(message=message), self.context)
 
-            mock_parser.assert_called_once_with(message.text)
+            mock_parser.assert_called_once_with(html.escape(message.text, quote=False))
             # Original message in public channel was NOT deleted
             message.delete.assert_not_called()
             # No admin notification was sent
@@ -92,7 +94,7 @@ class TestDeferredMessageDeletion(TempDBMixin, unittest.IsolatedAsyncioTestCase)
              patch("bot.handlers.extraction.parse_event_message", return_value=event_data) as mock_parser:
             await process_message(make_update(message=message), self.context)
 
-            mock_parser.assert_called_once_with(message.text)
+            mock_parser.assert_called_once_with(html.escape(message.text, quote=False))
             # Confirmed event MUST be deleted from the public channel
             message.delete.assert_called_once()
 
@@ -199,7 +201,7 @@ class TestSinglePhotoIngestion(unittest.IsolatedAsyncioTestCase):
             kwargs = mock_extract.call_args.kwargs
             extracted_text = kwargs.get("text") if kwargs else mock_extract.call_args[0][0]
             extracted_bytes = kwargs.get("image_bytes") if kwargs else mock_extract.call_args[0][1]
-            self.assertEqual(extracted_text, m1.caption)
+            self.assertEqual(extracted_text, html.escape(m1.caption, quote=False))
             self.assertEqual(extracted_bytes, bytearray(b1))
 
 
@@ -295,6 +297,87 @@ class TestAdminMediaGroupManualProcessing(unittest.IsolatedAsyncioTestCase):
         update.message.reply_text.assert_called_once_with(
             "Nessun testo trovato nel messaggio o nel comando. Includi il testo o invia una didascalia."
         )
+
+
+FORM = "https://docs.google.com/forms/d/abc/viewform"
+LINKED = f'• Iscrizioni: <a href="{FORM}">modulo d\'iscrizione</a>'
+
+
+def linked_text(prefix="Titolo: Corso di pittura\nPosti: 10\n"):
+    """An announcement whose "modulo d'iscrizione" is a hidden link, with its entity."""
+    text = prefix + "• Iscrizioni: modulo d'iscrizione"
+    return text, [text_link(text, "modulo d'iscrizione", FORM)]
+
+
+class TestHiddenLinksReachTheParser(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        media_groups.clear()
+        admin_media_groups.clear()
+        self.addCleanup(media_groups.clear)
+        self.addCleanup(admin_media_groups.clear)
+        self.context = make_context()
+
+    async def test_channel_post(self):
+        text, entities = linked_text()
+        message = public_post(901, text=text, entities=entities)
+        with as_admin_chat(PUBLIC_CHANNEL_ID=PUBLIC_CHANNEL_ID), \
+             patch("bot.handlers.extraction.parse_event_message", return_value={"is_event": False}) as parser:
+            await process_message(make_update(message=message), self.context)
+        self.assertTrue(parser.call_args.args[0].endswith(LINKED))
+
+    async def test_channel_post_without_keywords_is_still_skipped(self):
+        text = "Ciao a tutti: modulo"
+        message = public_post(902, text=text, entities=[text_link(text, "modulo", FORM)])
+        with as_admin_chat(PUBLIC_CHANNEL_ID=PUBLIC_CHANNEL_ID), \
+             patch("bot.handlers.extraction.parse_event_message") as parser:
+            await process_message(make_update(message=message), self.context)
+        parser.assert_not_called()
+
+    async def test_ep_command_text_and_replied_message(self):
+        text, entities = linked_text(prefix="/ep Titolo: Corso\n")
+        update = admin_update(text, entities=entities)
+        with as_admin_chat(), patch("bot.handlers.ingestion.handle_event_extraction", new_callable=AsyncMock) as extract:
+            await manual_trigger_command(update, self.context)
+        self.assertEqual(extract.call_args.args[0], "Titolo: Corso\n" + LINKED)
+
+        text, entities = linked_text()
+        target = make_message(text=text, entities=entities, message_id=40)
+        with as_admin_chat(), patch("bot.handlers.ingestion.handle_event_extraction", new_callable=AsyncMock) as extract:
+            await manual_trigger_command(admin_update("/ep", reply_to=target), self.context)
+        self.assertTrue(extract.call_args.args[0].endswith(LINKED))
+
+    async def test_ep_on_a_cached_admin_album_caption(self):
+        text, entities = linked_text()
+        first = make_message(caption=text, caption_entities=entities, message_id=50, media_group_id="mg_link",
+                             photo=[telegram_photo(b"a")])
+        await cache_admin_media_group(make_update(message=first), self.context)
+        target = make_message(message_id=51, media_group_id="mg_link", photo=[telegram_photo(b"b")])
+        with as_admin_chat(), patch("bot.handlers.albums.create_collage_from_bytes", return_value=b"c"), \
+             patch("bot.handlers.albums.asyncio.sleep", new_callable=AsyncMock), \
+             patch("bot.handlers.ingestion.handle_event_extraction", new_callable=AsyncMock) as extract:
+            admin_media_groups["mg_link"]["last_received"] = 0
+            await manual_trigger_command(admin_update("/ep", reply_to=target), self.context)
+        self.assertTrue(extract.call_args.args[0].endswith(LINKED))
+
+    async def test_channel_album_caption(self):
+        text, entities = linked_text()
+        m1 = public_post(910, media_group_id="album_link", photo=[telegram_photo(b"1")], caption=text,
+                         caption_entities=entities)
+        m2 = public_post(911, media_group_id="album_link", photo=[telegram_photo(b"2")])
+
+        async def fast_sleep(_secs):
+            if "album_link" in media_groups:
+                media_groups["album_link"]["last_received"] = 0
+
+        with as_admin_chat(PUBLIC_CHANNEL_ID=PUBLIC_CHANNEL_ID), \
+             patch("bot.handlers.albums.asyncio.sleep", side_effect=fast_sleep), \
+             patch("bot.handlers.albums.create_collage_from_bytes", return_value=b"collage"), \
+             patch("bot.handlers.extraction.parse_event_message", return_value={"is_event": False}) as parser:
+            for message in (m1, m2):
+                await process_message(make_update(message=message), self.context)
+            await media_groups["album_link"]["task"]
+        self.assertTrue(parser.call_args.args[0].endswith(LINKED))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ from core.db import get_pending_events_for_recap, get_upcoming_events
 from utils.date_utils import DAYS_IT, event_date_tuple
 from utils.templates.common import format_event_title_link
 from utils.templates.public import (
-    OPEN_SEATS_TITLE, format_open_seats_count, format_open_seats_day_header, format_open_seats_entry,
+    OPEN_SEATS_ADMIN_ONLY, OPEN_SEATS_TITLE, format_open_seats_count, format_open_seats_day_header, format_open_seats_entry,
 )
 from bot.common.messages import with_html_fallback
 from bot.state import runtime_state
@@ -39,10 +39,16 @@ def open_seat_events(now=None):
     ]
 
 
+def _seats_text(event):
+    """`free/max`, with a marker for admin-only events (booked through an organiser, not with ➕ Prenota)."""
+    seats = format_open_seats_count(event)
+    return f"{seats} {OPEN_SEATS_ADMIN_ONLY}" if event.get('admin_only_booking') else seats
+
+
 def _day_block(day, events):
     weekday = DAYS_IT[date(*day).weekday()]
     lines = [format_open_seats_day_header(f"{weekday} {day[2]:02d}-{day[1]:02d}")]
-    lines += [format_open_seats_entry(format_event_title_link(ev), ev.get('system'), format_open_seats_count(ev)) for ev in events]
+    lines += [format_open_seats_entry(format_event_title_link(ev), ev.get('system'), _seats_text(ev)) for ev in events]
     return "\n".join(lines)
 
 

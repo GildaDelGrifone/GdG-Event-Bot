@@ -11,7 +11,9 @@ from bot.handlers.edit import event_edit_command
 from bot.service.edits import EditInputError, edit_seats
 from tests.support.config import as_admin_chat
 from tests.support.db import TempDBMixin, create_event
-from tests.support.telegram import admin_card, admin_update, make_context, make_message, make_update, telegram_photo
+from tests.support.telegram import (
+    admin_card, admin_update, make_context, make_message, make_update, telegram_photo, text_link,
+)
 
 
 class TestEditSeats(unittest.IsolatedAsyncioTestCase):
@@ -553,6 +555,38 @@ class TestEventbriteEdits(OldEventMixin, unittest.IsolatedAsyncioTestCase):
         await self._edit("/event_edit_seats 6")
         await self._edit("/event_edit_seats null")
         self.assertEqual(db.get_event(self.event_id)["booked_seats"], 2)
+
+
+class TestEditsKeepHiddenLinks(OldEventMixin, unittest.IsolatedAsyncioTestCase):
+    LINK = '<a href="https://f.it/?a=1&amp;b=2">modulo</a>'
+
+    async def _edit(self, text, fragment="modulo", reply_to=None):
+        update = admin_update(text, reply_to=reply_to, entities=[text_link(text, fragment, "https://f.it/?a=1&b=2")])
+        with as_admin_chat():
+            await event_edit_command(update, self.context)
+        return update
+
+    async def test_description_by_id_keeps_the_link(self):
+        await self._edit(f"/event_edit_description {self.event_id} Iscriviti col modulo & porta i colori")
+        self.assertEqual(db.get_event(self.event_id)["description"],
+                         f"Iscriviti col {self.LINK} &amp; porta i colori")
+
+    async def test_extra_add_in_reply_to_the_card_keeps_both_links(self):
+        db.update_event_field(self.event_id, "extra_info", '• Quota: <a href="https://q.it">qui</a>')
+        await self._edit("/event_edit_extra_add • Iscrizioni: modulo", reply_to=admin_card(self.event_id))
+        self.assertEqual(db.get_event(self.event_id)["extra_info"],
+                         f'• Quota: <a href="https://q.it">qui</a>\n• Iscrizioni: {self.LINK}')
+
+    async def test_other_fields_take_the_plain_text(self):
+        await self._edit(f"/event_edit_title {self.event_id} Corso modulo")
+        self.assertEqual(db.get_event(self.event_id)["title"], "Corso modulo")
+
+    async def test_clear_token_still_empties_the_details(self):
+        db.update_event_field(self.event_id, "extra_info", "Nota")
+        update = admin_update("/event_edit_extra nessuno", reply_to=admin_card(self.event_id))
+        with as_admin_chat():
+            await event_edit_command(update, self.context)
+        self.assertEqual(db.get_event(self.event_id)["extra_info"], "")
 
 
 if __name__ == "__main__":

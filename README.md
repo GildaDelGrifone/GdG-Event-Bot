@@ -206,6 +206,7 @@ python3 main.py
 
 ### 1. New Event Flow
 - **Channel Ingestion:** Admins post an announcement text with a picture to the public channel (`PUBLIC_CHANNEL_ID`).
+- **Hidden links are kept:** a word that links to a URL (a Telegram text link) in the details or the description stays a clickable link in the admin card, the published post, the edits (`/event_edit_extra`, `/event_edit_extra_add`, `/event_edit_description`, ✏️ Modifica), reposts and the Eventbrite description; the Instagram story shows only the link text. Bare URLs stay as typed.
 - **Deferred Auto-Interception:** The bot parses the content via Gemini AI first. If confirmed as an event, it deletes the raw post from the public channel and routes it to admin review; if it is not an event, it is preserved in the channel.
 - **Admin Review:** The parsed event is forwarded to `ADMIN_CHAT_ID` with buttons: `[Publish]`, `[Discard]`, `[Cancel]`. A discarded event is only hidden: its card gets `[↩️ Ripristina]`, which puts it back to pending, and it is deleted for good after `DISCARDED_RETENTION_DAYS` (default 7).
 - **Publishing:** Clicking `[Publish]` posts the officially formatted message with `[➕ Prenota] [👥 Lista] [➖ Annulla]` to the public channel and generates the Instagram Story graphic locally.
@@ -243,6 +244,7 @@ In `ADMIN_CHAT_ID`, reply to any event announcement message (pending or already 
 - `/event_edit_system <Sistema/Gioco>`
 - `/event_edit_host <Master o Host>`
 - `/event_edit_type <rpg o boardgame>` (cambia la tipologia dell'evento tra Gioco di Ruolo con 'Master' o Gioco da Tavolo con 'Host')
+- `/event_edit_booking <admin o libere>` (iscrizioni solo tramite admin, es. eventi con quota: niente [➕ Prenota] / [➖ Annulla] pubblici; senza valore inverte)
 - `/event_edit_seats <X/Y, numero intero, oppure null>` (`X/Y` imposta posti liberi/totali; un intero imposta il totale mantenendo le prenotazioni; `null`, `nessuno`, `illimitati`, `unlimited`, `none` o `0` rendono i posti illimitati, mostrati come `no limit`)
 - `/event_edit_booked <numero intero>`
 - `/event_edit_extra <Difficoltà, avvertenze, tag, oppure null per rimuovere>`

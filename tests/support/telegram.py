@@ -1,6 +1,8 @@
 """Factories for the python-telegram-bot objects handlers receive, pre-wired with AsyncMocks."""
 from unittest.mock import AsyncMock, MagicMock
 
+from telegram import MessageEntity
+
 ADMIN_CHAT_ID = "999"
 ADMIN_USER_ID = 998877
 ADMIN_USERNAME = "testadmin"
@@ -37,11 +39,15 @@ def make_user(user_id=ADMIN_USER_ID, username=ADMIN_USERNAME, first_name="Admin"
 
 
 def make_message(text=None, caption=None, chat_id=ADMIN_CHAT_ID, message_id=1, reply_to=None, photo=None,
-                 document=None, media_group_id=None):
-    """A Message whose optional media fields are explicitly None (MagicMock would invent them)."""
+                 document=None, media_group_id=None, entities=None, caption_entities=None):
+    """A Message whose optional media fields are explicitly None (MagicMock would invent them).
+
+    `entities` / `caption_entities` are telegram.MessageEntity lists, e.g. text_link(...) for a hidden link."""
     message = MagicMock()
     message.text = text
     message.caption = caption
+    message.entities = entities or ()
+    message.caption_entities = caption_entities or ()
     message.chat_id = int(chat_id) if str(chat_id).lstrip("-").isdigit() else chat_id
     message.message_id = message_id
     message.reply_to_message = reply_to
@@ -53,13 +59,22 @@ def make_message(text=None, caption=None, chat_id=ADMIN_CHAT_ID, message_id=1, r
     return message
 
 
-def channel_message(chat_id, message_id, text=None, caption=None, media_group_id=None, photo=None):
+def channel_message(chat_id, message_id, text=None, caption=None, media_group_id=None, photo=None, entities=None,
+                    caption_entities=None):
     """A post published in a channel by a human, not a bot-published event post (no inline keyboard)."""
     message = make_message(text=text, caption=caption, chat_id=chat_id, message_id=message_id,
-                           media_group_id=media_group_id, photo=photo)
+                           media_group_id=media_group_id, photo=photo, entities=entities,
+                           caption_entities=caption_entities)
     message.from_user.is_bot = False
     message.reply_markup = None
     return message
+
+
+def text_link(text, fragment, url):
+    """The MessageEntity of a hidden link on `fragment` (its first occurrence in `text`), offsets in UTF-16 units."""
+    start = text.index(fragment)
+    offset = len(text[:start].encode("utf-16-le")) // 2
+    return MessageEntity(MessageEntity.TEXT_LINK, offset, len(fragment.encode("utf-16-le")) // 2, url=url)
 
 
 def make_update(message=None, chat_id=ADMIN_CHAT_ID, user=None, chat_type="group", **message_kwargs):

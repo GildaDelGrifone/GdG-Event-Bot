@@ -8,12 +8,12 @@ from bot.handlers.repost_schedule import (
 )
 from tests.support.config import as_admin_chat
 from tests.support.db import TempDBMixin
-from tests.support.telegram import admin_update, make_context, make_message
+from tests.support.telegram import admin_update, make_context, make_message, text_link
 
 
-def source_post(text, message_id=1):
+def source_post(text, message_id=1, entities=None):
     """The post an admin replies to with /event_schedule or /event_schedule_update."""
-    message = make_message(text=text, message_id=message_id)
+    message = make_message(text=text, message_id=message_id, entities=entities)
     message.reply_markup = None
     return message
 
@@ -119,6 +119,19 @@ class TestEventScheduleCommands(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         self.assertIn("Call of Cthulhu One-Shot", text)
         self.assertIn(f"/event_schedule_invoke {sched_id2}", text)
         self.assertIn("/event_schedule_update", text)
+
+
+class TestScheduledTemplatesKeepHiddenLinks(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_schedule_update_stores_the_link_and_a_plain_title(self):
+        sched_id = db.insert_scheduled_event(title="Vecchio", text="Vecchio", schedule_days=[])
+        text = "Corso & pittura\nIscrizioni: modulo"
+        post = source_post(text, entities=[text_link(text, "modulo", "https://f.it")])
+        update = admin_update(f"/event_schedule_update {sched_id}", reply_to=post)
+        with as_admin_chat():
+            await event_schedule_update_command(update, make_context())
+        ev = db.get_scheduled_event(sched_id)
+        self.assertEqual(ev["text"], 'Corso &amp; pittura\nIscrizioni: <a href="https://f.it">modulo</a>')
+        self.assertEqual(ev["title"], "Corso & pittura")
 
 
 if __name__ == "__main__":

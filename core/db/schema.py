@@ -34,7 +34,8 @@ TABLES = (
         eventbrite_content_version INTEGER DEFAULT 0,
         eventbrite_synced_at TEXT,
         eventbrite_venue_id TEXT,
-        discarded_at TEXT
+        discarded_at TEXT,
+        admin_only_booking INTEGER DEFAULT 0
     )
     ''',
     '''
@@ -108,6 +109,7 @@ COLUMN_MIGRATIONS = {
         "article_backend": "TEXT",
         "article_ref": "TEXT",
         "discarded_at": "TEXT",
+        "admin_only_booking": "INTEGER DEFAULT 0",
     },
     "scheduled_events": {
         "advance_days": "INTEGER DEFAULT 0",

@@ -8,6 +8,7 @@ from core import config
 from core.ai_parser import GeminiQuotaError
 from core.db import insert_event, update_event_field
 from utils.image_utils import create_collage_from_bytes, save_image_locally
+from utils.rich_text import sanitize_rich_text, truncate_html, visible_length
 from utils.templates.event import format_public_event_message
 from bot.common.messages import CAPTION_LIMIT
 from utils.templates.generator import (
@@ -25,16 +26,16 @@ logger = logging.getLogger(__name__)
 def enforce_caption_limit(event_data: dict, max_length: int = CAPTION_LIMIT) -> str:
     """Formats the public post, trimming event_data['description'] until it fits max_length."""
     formatted = format_public_event_message(event_data)
-    if len(formatted) <= max_length:
+    if visible_length(formatted) <= max_length:
         return formatted
 
-    desc = event_data.get("description", "")
-    # 5 extra characters leave room for the ellipsis
-    trim_amount = len(formatted) - max_length + 5
-    event_data["description"] = desc[:-trim_amount].rstrip() + "..." if len(desc) > trim_amount else ""
+    # Counted on the visible text, as Telegram does; the cut never breaks a link or an escaped character
+    desc = sanitize_rich_text(event_data.get("description")).strip()  # the post strips it too
+    keep = visible_length(desc) - (visible_length(formatted) - max_length)
+    event_data["description"] = truncate_html(desc, keep) if keep > 3 else ""
     formatted = format_public_event_message(event_data)
 
-    if len(formatted) > max_length:
+    if visible_length(formatted) > max_length:
         event_data["description"] = ""
         formatted = format_public_event_message(event_data)
     return formatted
@@ -53,7 +54,7 @@ def _save_event_image(games, images, normalized_date):
 async def _send_generated_preview(bot, warning_block, final_text, image_path, keyboard):
     photo_path = image_path if image_path and os.path.exists(image_path) else None
     display_text = warning_block + final_text
-    if photo_path and len(display_text) > CAPTION_LIMIT:
+    if photo_path and visible_length(display_text) > CAPTION_LIMIT:
         # Keep the full post in the caption; the warnings go in their own message
         if warning_block:
             try:

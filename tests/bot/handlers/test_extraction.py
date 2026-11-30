@@ -2,6 +2,8 @@ import unittest
 from datetime import date
 from unittest.mock import MagicMock, patch
 
+from telegram.error import BadRequest
+
 import core.db as db
 from bot.common.parsing import UNLIMITED_SEATS_DISPLAY
 from bot.handlers.extraction import apply_extraction_overrides, handle_event_extraction
@@ -9,6 +11,7 @@ from core.ai_parser import GeminiQuotaError
 from tests.support.config import as_admin_chat
 from tests.support.db import TempDBMixin, create_event
 from tests.support.telegram import make_context
+from utils.rich_text import visible_length
 
 QUOTA_ALERT = "🚨 Errore Gemini AI (Crediti esauriti):\n429 Your prepayment credits are depleted."
 
@@ -169,7 +172,7 @@ class TestAdminCardFormatting(TempDBMixin, unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("🚨 ATTENZIONE LIMITE CARATTERI:", caption)
         self.assertIn("IL TESTO DELL'EVENTO SUPERA I 1024 CARATTERI", caption)
-        self.assertLessEqual(len(caption), 1024)
+        self.assertLessEqual(visible_length(caption), 1024)
 
 
 class TestExtractionOverrides(unittest.TestCase):
@@ -181,6 +184,38 @@ class TestExtractionOverrides(unittest.TestCase):
         data = {}
         apply_extraction_overrides(data, override_seats="illimitati")
         self.assertEqual(data, {"max_seats": None, "seats": UNLIMITED_SEATS_DISPLAY, "booked_seats": 0})
+
+
+class TestHiddenLinks(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    LINKED = '• Iscrizioni: <a href="https://docs.google.com/forms/d/abc/viewform">modulo</a> &amp; quota'
+
+    async def test_original_text_keeps_the_link_and_the_event_stores_it(self):
+        context = make_context()
+        parsed = {"is_event": True, "title": "Corso", "date": "10-12-2026", "normalized_date": "10-12-2026",
+                   "seats": "10/10", "max_seats": 10, "extra_info": self.LINKED, "description": ""}
+        with patch("bot.handlers.extraction.parse_event_message", return_value=parsed), as_admin_chat():
+            await handle_event_extraction(text="Titolo: Corso\n" + self.LINKED, image_bytes=None, context=context)
+
+        original = context.bot.send_message.call_args_list[0].kwargs
+        self.assertEqual(original["parse_mode"], "HTML")
+        self.assertIn(self.LINKED, original["text"])
+        card = context.bot.send_message.call_args_list[-1].kwargs["text"]
+        self.assertIn(self.LINKED, card)
+        [(event_id,)] = db.get_connection().execute("SELECT id FROM events").fetchall()
+        stored = db.get_event(event_id)
+        self.assertEqual(stored["extra_info"], self.LINKED)
+        self.assertEqual(stored["original_text"], "Titolo: Corso\n" + self.LINKED)
+
+    async def test_original_text_falls_back_to_plain_text(self):
+        context = make_context()
+        context.bot.send_message.side_effect = [BadRequest("can't parse entities"), MagicMock(message_id=1),
+                                                MagicMock(message_id=2)]
+        parsed = {"is_event": True, "title": "Corso", "date": "10-12-2026", "normalized_date": "10-12-2026"}
+        with patch("bot.handlers.extraction.parse_event_message", return_value=parsed), as_admin_chat():
+            await handle_event_extraction(text="Titolo: Corso\n" + self.LINKED, image_bytes=None, context=context)
+        plain = context.bot.send_message.call_args_list[1].kwargs
+        self.assertNotIn("parse_mode", plain)
+        self.assertIn("• Iscrizioni: modulo & quota", plain["text"])
 
 
 if __name__ == "__main__":

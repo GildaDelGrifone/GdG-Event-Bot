@@ -100,6 +100,14 @@ class TestPublish(EventbriteServiceCase):
         self.assertIn("✅ Evento pubblicato su Eventbrite: https://eventbrite.example/e/eb1", self.texts())
         self.update_messages.assert_awaited_once_with(self.context, event_id)
 
+    async def test_an_admin_only_event_is_not_published(self):
+        event_id = self.make_event()
+        db.update_event_field(event_id, "admin_only_booking", 1)
+        await service.publish_event_to_eventbrite(self.context, event_id, ADMIN)
+        self.no_http()
+        self.assertIn("solo tramite admin", self.texts()[0])
+        self.assertIsNone(db.get_event(event_id)["eventbrite_event_id"])
+
     async def test_admin_card_gets_the_eventbrite_button_from_the_stored_message_id(self):
         event_id = self.make_event()
         await service.publish_event_to_eventbrite(self.context, event_id, ADMIN)

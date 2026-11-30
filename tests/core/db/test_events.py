@@ -172,5 +172,19 @@ class TestEventbriteCleanupCandidates(TempDBMixin, unittest.TestCase):
         self.assertEqual(db.get_eventbrite_cleanup_candidates((yesterday.year, yesterday.month, yesterday.day)), [])
 
 
+class TestRichTextFields(TempDBMixin, unittest.TestCase):
+    def test_insert_and_update_store_the_sanitized_form(self):
+        event_id = db.insert_event({"title": "T", "extra_info": 'Tom & Jerry <a href="javascript:x">y</a>',
+                                    "description": '<a href="https://x.it">link</a> <3'}, None, "raw")
+        event = db.get_event(event_id)
+        self.assertEqual(event["extra_info"], 'Tom &amp; Jerry &lt;a href="javascript:x"&gt;y&lt;/a&gt;')
+        self.assertEqual(event["description"], '<a href="https://x.it">link</a> &lt;3')
+
+        db.update_event_field(event_id, "description", "A & B")
+        db.update_event_field(event_id, "title", "A & B")
+        event = db.get_event(event_id)
+        self.assertEqual((event["description"], event["title"]), ("A &amp; B", "A & B"))
+
+
 if __name__ == "__main__":
     unittest.main()

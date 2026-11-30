@@ -8,6 +8,7 @@ from telegram.ext import ContextTypes
 from core import config
 from core.db import update_event_field
 from utils.image_utils import save_image_locally, delete_local_image
+from utils.rich_text import command_argument_html, message_html
 from utils.templates.edit import (
     EDIT_EVENT_ID_UNKNOWN, EDIT_IMAGE_MISSING, EDIT_IMAGE_SAVE_ERROR, EDIT_PROMPT_EXPIRED, EDIT_PROMPT_MARKER,
     format_edit_usage,
@@ -17,7 +18,7 @@ from bot.common.messages import resolve_message
 from bot.common.parsing import extract_event_id_from_reply
 from bot.handlers.albums import extract_image_bytes_from_update
 from bot.keyboards import admin_card_keyboard
-from bot.service.edits import EDIT_COMMAND_FIELDS, EditInputError, apply_edit
+from bot.service.edits import EDIT_COMMAND_FIELDS, RICH_EDIT_COMMANDS, EditInputError, apply_edit
 from bot.state import runtime_state
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,9 @@ async def event_edit_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     if cmd not in EDIT_COMMAND_FIELDS:
         return
+    if cmd in RICH_EDIT_COMMANDS:
+        # Same text with its hidden links (the leading event id, if any, is plain digits either way)
+        value = command_argument_html(message)
 
     event_id, target_msg, value = await _resolve_edit_target(message, cmd, value)
     if not event_id:
@@ -103,7 +107,7 @@ async def handle_edit_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async def reply(text, parse_mode=None):
         await update.message.reply_text(text, **({"parse_mode": parse_mode} if parse_mode else {}))
 
-    value = (update.message.text or "").strip()
+    value = message_html(update.message).strip() if cmd in RICH_EDIT_COMMANDS else (update.message.text or "").strip()
     done = await apply_edit(context, event_id, cmd, value, reply, update.effective_user, target_msg=card,
                             update=update, card_keyboard=admin_card_keyboard)
     if not done:
