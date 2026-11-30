@@ -161,5 +161,32 @@ class TestEventbriteSeats(TempDBMixin, unittest.TestCase):
         self.assertIsNone(db.get_reservation_by_user(self.event_id, username="nobody"))
 
 
+
+class TestAdminOnlyBooking(TempDBMixin, unittest.TestCase):
+    """Paid events: only admins add and remove people; capacity still applies."""
+
+    def setUp(self):
+        super().setUp()
+        self.event_id = db.insert_event({"title": "Pittura", "max_seats": 2, "seats": "2/2"}, None, "raw")
+        db.update_event_status(self.event_id, "approved")
+        db.update_event_field(self.event_id, "admin_only_booking", 1)
+
+    def test_users_cannot_book_or_release(self):
+        self.assertEqual(db.book_seat(self.event_id, 1, username="anna"), (False, db.seats.ADMIN_ONLY_BOOKING))
+        self.assertTrue(db.admin_add_subscriber(self.event_id, "@anna", user_id=1)[0])
+        self.assertEqual(db.unbook_seat(self.event_id, 1, username="anna"), (False, db.seats.ADMIN_ONLY_BOOKING))
+        self.assertEqual(db.get_event(self.event_id)["booked_seats"], 1)
+
+    def test_admins_add_up_to_the_capacity_and_remove(self):
+        self.assertTrue(db.admin_add_subscriber(self.event_id, "@anna", seats=2)[0])
+        self.assertFalse(db.admin_add_subscriber(self.event_id, "@bruno")[0])
+        self.assertTrue(db.admin_remove_subscriber(self.event_id, "anna", seats=1)[0])
+        self.assertEqual(db.get_event(self.event_id)["seats"], "1/2")
+
+    def test_no_waitlist(self):
+        db.admin_add_subscriber(self.event_id, "@anna", seats=2)
+        self.assertEqual(db.join_waitlist(self.event_id, 5, username="carla"), (None, False))
+
+
 if __name__ == "__main__":
     unittest.main()

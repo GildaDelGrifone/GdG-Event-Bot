@@ -5,13 +5,14 @@ import os
 from telegram import InputMediaPhoto
 
 from core import config
-from core.db import eventbrite_seat_count, get_event, update_event_field
+from core.db import clear_waitlist, eventbrite_seat_count, get_event, update_event_field
 from utils.date_utils import parse_user_date, format_standard_event_date
 from utils.image_utils import move_image_locally
+from utils.rich_text import sanitize_rich_text, to_plain, visible_length
 from utils.templates.approval import APPROVED_SUFFIX, CANCELLED_SUFFIX, DISCARDED_SUFFIX
 from utils.templates.edit import (
     EDIT_BOOKED_INVALID, EDIT_DATE_INVALID, EDIT_DB_ERROR, EDIT_EVENT_MISSING_AFTER_UPDATE,
-    EDIT_EVENT_NOT_FOUND, EDIT_EXTRA_ADD_USAGE, EDIT_SEATS_INVALID, EDIT_TYPE_INVALID,
+    EDIT_BOOKING_EVENTBRITE_LINKED, EDIT_BOOKING_INVALID, EDIT_EVENT_NOT_FOUND, EDIT_EXTRA_ADD_USAGE, EDIT_SEATS_INVALID, EDIT_TYPE_INVALID,
     format_caption_overflow_warning, format_edit_done, format_edit_eventbrite_seats_blocked,
 )
 from utils.templates.event import format_public_event_message
@@ -22,6 +23,7 @@ from bot.common.parsing import UNLIMITED_SEATS_DISPLAY, parse_seats_input
 from bot.common.previews import build_admin_warning_block
 from bot.keyboards import admin_card_keyboard
 from bot.service.posts import update_event_messages
+from bot.state import runtime_state
 
 logger = logging.getLogger(__name__)
 
@@ -43,13 +45,19 @@ EDIT_COMMAND_FIELDS = {
     "/event_edit_description": "description",
     "/event_edit_image": "image_path",
     "/event_edit_type": "is_roleplay",
+    "/event_edit_booking": "admin_only_booking",
 }
+
+# Commands whose value keeps the message's hidden links (utils.rich_text); the others take the plain text
+RICH_EDIT_COMMANDS = frozenset({"/event_edit_extra", "/event_edit_extra_add", "/event_edit_description"})
 
 # Fields shown on the Eventbrite listing: editing one of them re-pushes the event page
 EVENTBRITE_CONTENT_FIELDS = frozenset({"title", "date", "system", "host", "extra_info", "description", "is_roleplay", "seats"})
 
 ROLEPLAY_TRUE_TOKENS = {"rpg", "gdr", "ruolo", "master", "true", "1", "si", "sì", "yes"}
 ROLEPLAY_FALSE_TOKENS = {"boardgame", "gdt", "tavolo", "host", "false", "0", "no", "non rpg", "non gdr"}
+ADMIN_ONLY_TRUE_TOKENS = {"admin", "solo admin", "chiuse", "true", "1", "si", "sì", "yes", "on"}
+ADMIN_ONLY_FALSE_TOKENS = {"libere", "aperte", "tutti", "false", "0", "no", "off"}
 CLEAR_EXTRA_TOKENS = {"null", "nessuno", "0", "none", "elimina", "cancella"}
 
 
@@ -120,7 +128,7 @@ async def _edit_booked_seats(update, event_id, current_event, value):
 
 
 async def _edit_extra_info(update, event_id, current_event, value):
-    if value.lower() in CLEAR_EXTRA_TOKENS:
+    if to_plain(value).strip().lower() in CLEAR_EXTRA_TOKENS:
         value = ""
     return update_event_field(event_id, "extra_info", value)
 
@@ -129,18 +137,16 @@ async def _edit_extra_info_add(update, event_id, current_event, value):
     if not value:
         raise EditInputError(EDIT_EXTRA_ADD_USAGE, parse_mode="HTML")
 
-    current_extra = (current_event.get("extra_info") or "").strip()
-    if current_extra:
-        new_extra = f"{current_extra}\n{value}"
-    else:
-        new_extra = value
+    current_extra = sanitize_rich_text(current_event.get("extra_info")).strip()
+    value = sanitize_rich_text(value).strip()
+    new_extra = f"{current_extra}\n{value}" if current_extra else value
 
     temp_event = dict(current_event)
     temp_event["extra_info"] = new_extra
     final_text = format_public_event_message(temp_event)
 
-    if len(final_text) > CAPTION_LIMIT and update is not None:
-        warning_msg = format_caption_overflow_warning(len(final_text), CAPTION_LIMIT)
+    if visible_length(final_text) > CAPTION_LIMIT and update is not None:
+        warning_msg = format_caption_overflow_warning(visible_length(final_text), CAPTION_LIMIT)
         await with_html_fallback(lambda **kw: update.message.reply_text(warning_msg, **kw))
 
     return update_event_field(event_id, "extra_info", new_extra)
@@ -159,6 +165,36 @@ async def _edit_roleplay_type(update, event_id, current_event, value):
     return update_event_field(event_id, "is_roleplay", new_val)
 
 
+def _bookable_on_eventbrite(event_id, event):
+    """Linked to an Eventbrite event that is not cancelled there (a draft would resume), or being published now."""
+    if event_id in runtime_state.eventbrite_publishing:
+        return True
+    return bool(event.get("eventbrite_event_id")) and event.get("eventbrite_status") != "canceled"
+
+
+async def _edit_admin_only_booking(update, event_id, current_event, value):
+    """Admin-only bookings (e.g. a paid lesson): `admin`/`libere`, empty = toggle. Turning it on empties the waitlist,
+    since nobody may book from it any more."""
+    clean = value.strip().lower()
+    if clean in ADMIN_ONLY_TRUE_TOKENS:
+        new_val = 1
+    elif clean in ADMIN_ONLY_FALSE_TOKENS:
+        new_val = 0
+    elif clean == "":
+        new_val = 0 if current_event.get("admin_only_booking") else 1
+    else:
+        raise EditInputError(EDIT_BOOKING_INVALID, parse_mode="HTML")
+    if new_val and _bookable_on_eventbrite(event_id, current_event):
+        # Eventbrite would keep selling seats: the admin cancels the event there first
+        raise EditInputError(EDIT_BOOKING_EVENTBRITE_LINKED)
+    if not update_event_field(event_id, "admin_only_booking", new_val):
+        return False
+    if new_val and current_event.get("waitlist_count"):
+        removed = clear_waitlist(event_id)
+        logger.info(f"Event #{event_id} is now admin-only: {removed} waitlist entries removed.")
+    return True
+
+
 # Editors take (update, event_id, current_event, value) and return the DB success flag. `update` is the admin's
 # message (None for a button press); the image editor needs an album download, so it lives in bot.handlers.edit.
 FIELD_EDITORS = {
@@ -169,6 +205,7 @@ FIELD_EDITORS = {
     "booked_seats": _edit_booked_seats,
     "extra_info": _edit_extra_info,
     "is_roleplay": _edit_roleplay_type,
+    "admin_only_booking": _edit_admin_only_booking,
 }
 
 
@@ -272,11 +309,11 @@ async def apply_edit(context, event_id, cmd, value, reply, admin_user, target_ms
 
     admin_identifier = describe_user(admin_user)
     if not success:
-        logger.warning(f"{admin_identifier} failed to update field '{field}' to '{value}' for event #{event_id}.")
+        logger.warning(f"{admin_identifier} failed to update field '{field}' to '{to_plain(value)}' for event #{event_id}.")
         await reply(EDIT_DB_ERROR)
         return False
 
-    logger.info(f"{admin_identifier} successfully updated field '{field}' to '{value}' for event #{event_id}.")
+    logger.info(f"{admin_identifier} successfully updated field '{field}' to '{to_plain(value)}' for event #{event_id}.")
 
     event = get_event(event_id)
     if not event:

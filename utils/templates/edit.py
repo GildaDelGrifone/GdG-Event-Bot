@@ -1,4 +1,7 @@
 """/event_edit_* command replies."""
+import html
+
+from utils.rich_text import sanitize_rich_text, truncate_html
 
 EDIT_EVENTBRITE_SEATS_BLOCKED = ("❌ Impossibile: {seats} posti risultano prenotati su Eventbrite e non possono essere rimossi da qui. "
                                  "Gestiscili dalla dashboard Eventbrite.")
@@ -29,6 +32,17 @@ EDIT_TYPE_INVALID = (
     "❌ Tipo non valido.\n"
     "Usa <code>/event_edit_type rpg</code> (o gdr) per gioco di ruolo (Master),\n"
     "oppure <code>/event_edit_type boardgame</code> (o tavolo) per altri giochi (Host)."
+)
+
+
+# Plain text, at most 200 characters: the ✏️ Modifica toggle shows it as a popup
+EDIT_BOOKING_EVENTBRITE_LINKED = ("❌ L'evento è su Eventbrite, dove chiunque può prenotare. Annullalo prima lì con "
+                                  "🚫 Annulla su Eventbrite, poi attiva le iscrizioni solo tramite admin.")
+
+EDIT_BOOKING_INVALID = (
+    "❌ Valore non valido.\n"
+    "Usa <code>/event_edit_booking admin</code> (o si) perché solo gli admin possano iscrivere le persone,\n"
+    "<code>/event_edit_booking libere</code> (o no) per riattivare ➕ Prenota, oppure nessun valore per invertire."
 )
 
 
@@ -83,13 +97,21 @@ EDIT_MENU_FIELDS = (
 EDIT_PROMPT_MARKER = "✏️ Modifica evento #"
 
 
-def format_edit_prompt(event_id, label, current_value, hint=""):
-    current = str(current_value).strip() if current_value not in (None, "") else "(vuoto)"
-    if len(current) > 600:
-        current = current[:600] + "…"
-    text = (f"{EDIT_PROMPT_MARKER}{event_id} — {label}\n\nValore attuale:\n{current}\n\n"
+def format_edit_prompt(event_id, label, current_value, hint="", rich=False):
+    """The ✏️ Modifica prompt, sent with parse_mode="HTML"; `rich` fields (details, description) show their links."""
+    if current_value in (None, ""):
+        current = "(vuoto)"
+    elif rich:
+        current = truncate_html(sanitize_rich_text(str(current_value)).strip(), 600, ellipsis="…")
+    else:
+        current = str(current_value).strip()
+        current = html.escape(current[:600] + "…" if len(current) > 600 else current, quote=False)
+    text = (f"{EDIT_PROMPT_MARKER}{event_id} — {html.escape(label, quote=False)}\n\nValore attuale:\n{current}\n\n"
             "Rispondi a questo messaggio con il nuovo valore.")
-    return text + (f"\n{hint}" if hint else "") + "\nPer l'immagine usa /event_edit_image rispondendo alla scheda."
+    if rich:
+        text += "\nI link nascosti nel testo vengono mantenuti."
+    return (text + (f"\n{html.escape(hint, quote=False)}" if hint else "")
+            + "\nPer l'immagine usa /event_edit_image rispondendo alla scheda.")
 
 
 EDIT_PROMPT_EXPIRED = "Questa richiesta di modifica non è più valida: riapri ✏️ Modifica sulla scheda dell'evento."

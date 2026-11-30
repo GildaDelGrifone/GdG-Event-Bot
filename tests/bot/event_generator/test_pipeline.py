@@ -8,6 +8,7 @@ from telegram.error import TimedOut
 from bot.event_generator.pipeline import enforce_caption_limit, process_event_generation
 from tests.support.db import TempDBMixin
 from tests.support.telegram import make_context
+from utils.rich_text import visible_length
 
 CAPTION_EVENT = {"title": "Catan", "date": "10-10-2026", "system": "Board Game", "host": "Host", "seats": "4/4"}
 
@@ -21,14 +22,14 @@ class TestEnforceCaptionLimit(unittest.TestCase):
     def test_enforce_caption_limit_under_1024(self):
         ev = {**CAPTION_EVENT, "description": "Breve descrizione."}
         res = enforce_caption_limit(ev, max_length=1024)
-        self.assertLessEqual(len(res), 1024)
+        self.assertLessEqual(visible_length(res), 1024)
         self.assertEqual(ev["description"], "Breve descrizione.")
 
     def test_enforce_caption_limit_over_1024_trims_description(self):
         long_desc = "Questa è una descrizione lunghissima! " * 40
         ev = {**CAPTION_EVENT, "description": long_desc}
         res = enforce_caption_limit(ev, max_length=1024)
-        self.assertLessEqual(len(res), 1024)
+        self.assertLessEqual(visible_length(res), 1024)
         self.assertTrue(ev["description"].endswith("..."))
         self.assertLess(len(ev["description"]), len(long_desc))
 

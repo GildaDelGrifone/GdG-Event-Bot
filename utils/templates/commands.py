@@ -28,6 +28,7 @@ ADMIN_COMMAND_DESCRIPTIONS = (
     ("event_edit_system", "[ID] <Sistema> Modifica il sistema/gioco"),
     ("event_edit_host", "[ID] <Nome> Modifica Master o Host"),
     ("event_edit_type", "[ID] <rpg|boardgame> Imposta tipo tavolo"),
+    ("event_edit_booking", "[ID] <admin|libere> Iscrizioni solo tramite admin"),
     ("event_edit_seats", "[ID] <X/Y> Modifica posti disponibili/totali"),
     ("event_edit_booked", "[ID] <N> Modifica posti già prenotati"),
     ("event_edit_extra", "[ID] <Note> Modifica dettagli/note extra"),

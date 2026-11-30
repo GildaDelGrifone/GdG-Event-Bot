@@ -57,5 +57,38 @@ class TestReleaseFromPrivateChat(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(query.answer.call_args.kwargs["show_alert"])
 
 
+
+class TestAdminOnlyEvent(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    """A paid event: every public booking/release button answers a popup and changes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        stack = patched_config(DISCUSSION_GROUP_ID=GROUP, PUBLIC_CHANNEL_ID="-100555", ADMIN_CHAT_ID="-100999")
+        stack.__enter__()
+        self.addCleanup(stack.__exit__, None, None, None)
+        day = (datetime.now() + timedelta(days=1)).strftime("%d-%m-%Y")
+        self.event_id = create_event(status="approved", title="Pittura", host="@maestro", date=day,
+                                     normalized_date=day, max_seats=10, seats="10/10", telegram_message_id=50)
+        db.update_event_field(self.event_id, "admin_only_booking", 1)
+        db.admin_add_subscriber(self.event_id, "@mario", user_id=USER_CHAT)
+        self.user = make_user(USER_CHAT, "mario")
+        self.context = make_context()
+
+    async def press(self, data):
+        update, query = callback_update(data, chat_id=USER_CHAT, message_id=7, user=self.user)
+        await handle_callback_query(update, self.context)
+        return query
+
+    async def test_every_button_answers_a_popup_and_keeps_the_seats(self):
+        for prefix in ("adminbook_", "book_", "full_", "unbook_", "dmunbook_", "mineunbook_"):
+            with self.subTest(prefix=prefix):
+                query = await self.press(f"{prefix}{self.event_id}")
+                self.assertIn("Dettagli", query.answer.call_args.args[0])
+                self.assertTrue(query.answer.call_args.kwargs["show_alert"])
+                event = db.get_event(self.event_id)
+                self.assertEqual((event["booked_seats"], event["waitlist_count"]), (1, 0))
+        self.context.bot.send_message.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

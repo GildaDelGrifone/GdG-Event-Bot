@@ -6,6 +6,7 @@ from google import genai
 from google.genai import types
 
 from core import config
+from utils.rich_text import sanitize_rich_text, to_plain
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,8 @@ _SEATS_FRACTION_RE = re.compile(r'Posti(?:\s+liberi|\s+disponibili)?\s*:\s*(\d+)
 _SEATS_SINGLE_RE = re.compile(r'Posti(?:\s+liberi|\s+disponibili)?\s*:\s*(\d+)(?!\s*/)', re.IGNORECASE)
 
 _client = None
+# Event fields that never carry links (the message arrives as HTML with <a> links, see the prompt)
+_PLAIN_FIELDS = ("title", "date", "normalized_date", "system", "host", "seats")
 
 
 class GeminiQuotaError(Exception):
@@ -87,11 +90,18 @@ def _event_prompt(message_text):
     If the message is NOT an event announcement (e.g. general chat, irrelevant to games),
     return EXACTLY: {{"is_event": false}}
 
+    LINKS (HTML):
+    The message is HTML-escaped text ("&amp;" is "&", "&lt;" is "<") whose ONLY tags are links written as
+    <a href="URL">text</a>. Copy every such link verbatim (same URL, same text, same tag) into "extra_info" or
+    "description", wherever its line belongs. Never invent a link, never change a URL, never wrap text in a link
+    that was not one, and never put links or any HTML tag in title, date, normalized_date, system, host or seats
+    (use only the link text there). Bare URLs written as plain text stay plain text, exactly as written.
+
     BOT STATUS TAGS (IGNORE THEM):
     The message may be a copy of a post this bot already published or reviewed. It can then contain
     status tags and admin warnings added by the bot that are NOT part of the event:
     "✅ APPROVATO", "⚠️ ANNULLATO", "❌ [ANNULLATO]", "[ANNULLATO]", "✅ RIATTIVATO", "❌ SCARTATO",
-    "[In attesa di approvazione]", "⏳ In attesa: N", "(Prenotati: N)", "APPROVED", "DISCARDED", "CANCELLED",
+    "[In attesa di approvazione]", "⏳ In attesa: N", "(Prenotati: N)", "🔒 Iscrizioni: solo admin (➕ Prenota disattivato)", "APPROVED", "DISCARDED", "CANCELLED",
     "PUBLISHED", and any block starting with "🚨 ATTENZIONE" or "⚠️ Immagine non inviata".
     Ignore them completely: never copy them (or what they mean, e.g. "evento annullato", "approvato")
     into title, extra_info, description or any other field, and never return is_event false because of them.
@@ -172,9 +182,14 @@ def parse_event_message(message_text):
         data = json.loads(strip_json_fence(generate_text(_event_prompt(message_text))))
 
         if isinstance(data, dict) and data.get("is_event", True):
-            data['extra_info'] = str(data.get('extra_info') or '').strip()
+            # Links are kept only in the two rich fields; the others are plain text (no tags, entities decoded)
+            for field in _PLAIN_FIELDS:
+                if isinstance(data.get(field), str):
+                    data[field] = to_plain(data[field]).strip()
+            data['extra_info'] = sanitize_rich_text(str(data.get('extra_info') or '')).strip()
+            data['description'] = sanitize_rich_text(str(data.get('description') or '')).strip()
             data['is_roleplay'] = coerce_bool(data.get('is_roleplay'))
-            apply_seat_safety_net(data, message_text)
+            apply_seat_safety_net(data, to_plain(message_text))
             logger.info(f"AI Parser: Successfully parsed event '{data.get('title')}' for date '{data.get('date')}'.")
         elif isinstance(data, dict):
             logger.info("AI Parser: Message identified as non-event (is_event=False).")

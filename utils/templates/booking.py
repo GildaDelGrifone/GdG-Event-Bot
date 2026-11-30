@@ -5,6 +5,12 @@ import html
 POPUP_TABLE_FULL = "I posti per questo tavolo sono esauriti!"
 
 
+# [🔒 Iscrizioni tramite admin]: the event needs a booking fee and the admins add the people. Who to contact is
+# always written in the event's extra info, shown on the post as 🏷️ Dettagli.
+POPUP_ADMIN_ONLY_BOOKING = ("🔒 Le iscrizioni a questo evento sono gestite dagli admin: nei 🏷️ Dettagli del post "
+                            "trovi la quota e chi contattare per prenotare o liberare un posto.")
+
+
 def format_waitlist_joined_popup(position):
     return (f"Sei in lista d'attesa (posizione {position}). Se si libera un posto ti prenoto automaticamente "
             "e ti avviso. Per uscire dalla lista premi ➖ Annulla.")

@@ -14,7 +14,7 @@ from utils.templates.edit import EDIT_MENU_FIELDS, format_edit_prompt
 from bot.common.auth import describe_user
 from bot.common.messages import is_not_modified_error
 from bot.keyboards import admin_card_keyboard, get_edit_menu_keyboard
-from bot.service.edits import EDIT_COMMAND_FIELDS, apply_edit
+from bot.service.edits import EDIT_COMMAND_FIELDS, RICH_EDIT_COMMANDS, apply_edit
 from bot.state import remember_edit_prompt
 
 logger = logging.getLogger(__name__)
@@ -65,7 +65,9 @@ async def handle_edit_field(query, context, payload):
     logger.info(f"{describe_user(query.from_user)} opened the edit prompt for '{key}' of event #{event['id']}.")
     prompt = await context.bot.send_message(
         chat_id=query.message.chat_id,
-        text=format_edit_prompt(event['id'], label, event.get(EDIT_COMMAND_FIELDS[cmd]), hint),
+        text=format_edit_prompt(event['id'], label, event.get(EDIT_COMMAND_FIELDS[cmd]), hint,
+                                rich=cmd in RICH_EDIT_COMMANDS),
+        parse_mode="HTML", disable_web_page_preview=True,
         reply_to_message_id=query.message.message_id,
         reply_markup=ForceReply(selective=True),
     )
@@ -82,4 +84,17 @@ async def handle_edit_type(query, context, payload):
         await query.answer(text)
 
     await apply_edit(context, event_id, "/event_edit_type", "", reply, query.from_user,
+                     target_msg=query.message, card_keyboard=get_edit_menu_keyboard)
+
+
+async def handle_edit_admin_only(query, context, payload):
+    """🔒 Iscrizioni: switches between free bookings and admin-only bookings; the card stays on the edit menu."""
+    event_id = int(payload)
+    if not await _event_or_popup(query, event_id):
+        return
+
+    async def reply(text, parse_mode=None):
+        await query.answer(text)
+
+    await apply_edit(context, event_id, "/event_edit_booking", "", reply, query.from_user,
                      target_msg=query.message, card_keyboard=get_edit_menu_keyboard)

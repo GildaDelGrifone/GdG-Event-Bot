@@ -207,5 +207,26 @@ class TestAstroArticle(unittest.TestCase):
         self.assertIn("Return the response as HTML", prompt)
 
 
+class TestHiddenLinks(unittest.TestCase):
+    def test_prompt_explains_the_link_rule(self):
+        prompt = _event_prompt('Dettagli: <a href="https://x.it">modulo</a>')
+        self.assertIn('<a href="URL">text</a>', prompt)
+        self.assertIn("Bare URLs", prompt)
+
+    def test_links_stay_only_in_the_rich_fields(self):
+        response = _fenced_event_json(
+            is_event="true", title='"Corso <a href=\\"https://x.it\\">pittura</a> &amp; colori"',
+            date='"10-12-2026"', normalized_date='"10-12-2026"', system='"Pittura"', host='"@maestro"',
+            seats='"10/10"', max_seats=10, booked_seats=0, is_roleplay="false",
+            extra_info='"• Iscrizioni: <a href=\\"https://f.it\\">modulo</a> & quota"',
+            description='"<b>Impara</b> a dipingere"',
+        )
+        with gemini_returning(text=response):
+            res = parse_event_message("Posti: 10")
+        self.assertEqual(res["title"], "Corso pittura & colori")
+        self.assertEqual(res["extra_info"], '• Iscrizioni: <a href="https://f.it">modulo</a> &amp; quota')
+        self.assertEqual(res["description"], "&lt;b&gt;Impara&lt;/b&gt; a dipingere")
+
+
 if __name__ == "__main__":
     unittest.main()

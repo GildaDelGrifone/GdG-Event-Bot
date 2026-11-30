@@ -1,17 +1,24 @@
 import asyncio
 import logging
 
+from telegram.error import BadRequest
+
 from core import config
 from core.ai_parser import parse_event_message, GeminiQuotaError
 from core.db import insert_event, update_event_field
 from utils.date_utils import parse_user_date, format_standard_event_date
 from utils.image_utils import save_image_locally
+from utils.rich_text import sanitize_rich_text, to_plain, truncate_html
 from utils.templates.event import format_public_event_message
 from bot.common.parsing import UNLIMITED_SEATS_DISPLAY, contains_event_keywords, parse_seats_input
 from bot.common.previews import build_admin_warning_block, notify_quota_depleted, send_admin_preview
 from bot.keyboards import get_approval_keyboard
+from utils.templates.approval import ORIGINAL_TEXT_HEADER
 
 logger = logging.getLogger(__name__)
+
+# Visible characters of the original-text message (Telegram allows 4096)
+ORIGINAL_TEXT_LIMIT = 4000
 
 
 def apply_extraction_overrides(event_data, override_date=None, override_seats=None):
@@ -40,11 +47,15 @@ def apply_extraction_overrides(event_data, override_date=None, override_seats=No
 
 
 async def _send_original_text_to_admin(context, text):
-    orig_msg = f"📥 Testo originale del messaggio:\n\n{text}"
-    if len(orig_msg) > 4000:
-        orig_msg = orig_msg[:3990] + "..."
+    """The intercepted text with its links (HTML); as plain text if Telegram refuses the markup."""
+    orig_msg = truncate_html(f"{ORIGINAL_TEXT_HEADER}{text}", ORIGINAL_TEXT_LIMIT)
     try:
-        await context.bot.send_message(chat_id=config.ADMIN_CHAT_ID, text=orig_msg)
+        try:
+            await context.bot.send_message(chat_id=config.ADMIN_CHAT_ID, text=orig_msg, parse_mode="HTML",
+                                           disable_web_page_preview=True)
+        except BadRequest as e:
+            logger.warning(f"Original text refused as HTML ({e}), sending it as plain text")
+            await context.bot.send_message(chat_id=config.ADMIN_CHAT_ID, text=to_plain(orig_msg))
     except Exception as e:
         logger.error(f"Error sending original text to admin: {e}")
 
@@ -53,8 +64,11 @@ async def handle_event_extraction(text, image_bytes, context, message_link=None,
     """AI-parses an announcement, stores it as pending and sends the approval card to ADMIN_CHAT_ID."""
     if not text:
         return False
+    # Escaped text with its hidden links (old plain original_text rows give the same form); checks use the plain text
+    text = sanitize_rich_text(text)
+    plain_text = to_plain(text)
 
-    if not is_manual_trigger and not contains_event_keywords(text):
+    if not is_manual_trigger and not contains_event_keywords(plain_text):
         logger.info("Message does not contain any event keywords. Skipping AI extraction.")
         return False
 
@@ -88,7 +102,7 @@ async def handle_event_extraction(text, image_bytes, context, message_link=None,
         await _send_original_text_to_admin(context, text)
 
     final_text = format_public_event_message(event_data)
-    warning_block = build_admin_warning_block(event_data, final_text, has_image=bool(image_path), raw_text=text)
+    warning_block = build_admin_warning_block(event_data, final_text, has_image=bool(image_path), raw_text=plain_text)
     admin_msg = await send_admin_preview(context.bot, warning_block + final_text, image_path, get_approval_keyboard(event_id))
 
     if admin_msg:

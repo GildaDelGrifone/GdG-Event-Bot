@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from core import config
 from utils.date_utils import extract_event_datetime
+from utils.rich_text import sanitize_rich_text, to_plain
 from utils.templates.common import ASSOCIATION_ADDRESS
 
 NAME_MAX_LENGTH = 75
@@ -44,7 +45,7 @@ def event_name(event):
 
 
 def event_summary(event):
-    return _truncate(event.get("description") or event.get("system") or "", SUMMARY_MAX_LENGTH)
+    return _truncate(to_plain(event.get("description")) or event.get("system") or "", SUMMARY_MAX_LENGTH)
 
 
 def _timestamp(moment):
@@ -75,7 +76,8 @@ def event_payload(event, include_dates=True):
 
 
 def _paragraphs(text):
-    return [f"<p>{html.escape(line.strip())}</p>" for line in (text or "").splitlines() if line.strip()]
+    """One <p> per line of a rich value: escaped text with its links (Eventbrite allows <a>)."""
+    return [f"<p>{line.strip()}</p>" for line in sanitize_rich_text(text).splitlines() if line.strip()]
 
 
 def description_modules(event):
@@ -88,7 +90,7 @@ def description_modules(event):
         parts.append(f"<p><b>{label}:</b> {html.escape(event['host'].strip())}</p>")
     if event.get("max_seats"):  # unlimited (NULL) and 0/0 have no number worth showing
         parts.append(f"<p><b>Posti totali:</b> {int(event['max_seats'])}</p>")
-    if (event.get("extra_info") or "").strip():
+    if to_plain(event.get("extra_info")).strip():
         parts.append("<p><b>Dettagli:</b></p>")
         parts.extend(_paragraphs(event["extra_info"]))
     parts.extend(_paragraphs(event.get("description")))

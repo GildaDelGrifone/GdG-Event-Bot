@@ -109,6 +109,8 @@ OPEN_SEATS_TITLE = "🎲 <b>Posti ancora disponibili</b>"
 
 # Seats shown for an event with no seat limit (the same string as the channel post)
 OPEN_SEATS_UNLIMITED = "no limit"
+# After the seats of an event where only admins add people
+OPEN_SEATS_ADMIN_ONLY = "🔒 su prenotazione"
 
 
 def format_open_seats_count(event):

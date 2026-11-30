@@ -22,6 +22,15 @@ def format_date_anomaly_warning(warnings):
     return "🚨 ATTENZIONE ANOMALIE DATA:\n" + "\n".join(warnings) + "\n👉 Usa /event_edit_date per correggere prima di approvare.\n\n"
 
 
+# Admin card line of an event where only admins add people; listed in the AI prompt's ignored tags
+# Raw text of an intercepted channel post, sent to the admins before the approval card (HTML, links kept)
+ORIGINAL_TEXT_HEADER = "📥 Testo originale del messaggio:\n\n"
+
+POPUP_EB_ONLY_ADMIN_ONLY = ("Iscrizioni solo tramite admin: questo evento non va su Eventbrite. "
+                            "Riattiva le iscrizioni libere da ✏️ Modifica, oppure pubblicalo solo su Telegram.")
+ADMIN_ONLY_BOOKING_NOTE = "🔒 Iscrizioni: solo admin (➕ Prenota disattivato)\n\n"
+
+
 def format_caption_limit_warning(length, limit):
     return (
         f"🚨 ATTENZIONE LIMITE CARATTERI:\n"

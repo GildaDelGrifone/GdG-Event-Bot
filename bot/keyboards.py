@@ -12,6 +12,7 @@ from utils.templates.keyboards import (
     BUTTON_PUBLISH_ASTRO, BUTTON_PUBLISH_RECAP, BUTTON_PUBLISH_TELEGRAM_AND_EB, BUTTON_PUBLISH_WORDPRESS,
     BUTTON_EB_UNMUTE, format_eb_order_button, format_eb_unmute_panel_button,
     BUTTON_REACTIVATE, BUTTON_REFRESH, BUTTON_RESTORE, BUTTON_EDIT_MENU, format_edit_type_button,
+    BUTTON_ADMIN_ONLY_BOOKING, format_admin_only_toggle_button,
     BUTTON_UNBOOK, BUTTON_CALENDAR, BUTTON_RELEASE_SEAT, SUBSCRIBER_FALLBACK_NAME, format_release_seat_button, format_decrement_seat_button, format_eventbrite_order_row_button,
     format_increment_seat_button, format_schedule_advance_button, format_schedule_day_button, format_venue_button,
 )
@@ -72,6 +73,8 @@ def get_edit_menu_keyboard(event):
                for key, label, _cmd, _hint in EDIT_MENU_FIELDS]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
     rows.append([InlineKeyboardButton(format_edit_type_button(event.get('is_roleplay')), callback_data=f"edittype_{event_id}")])
+    rows.append([InlineKeyboardButton(format_admin_only_toggle_button(is_admin_only_booking(event)),
+                                      callback_data=f"editadminbook_{event_id}")])
     rows.append([InlineKeyboardButton(BUTTON_BACK, callback_data=f"editback_{event_id}")])
     return InlineKeyboardMarkup(rows)
 
@@ -96,7 +99,7 @@ def get_approved_event_keyboard(event_id, event=None):
     if eventbrite_enabled():
         if event and event.get('eventbrite_event_id'):
             rows.append(_eventbrite_row(event_id, event))
-        else:
+        elif not is_admin_only_booking(event):  # anyone could book it on Eventbrite
             rows.append([InlineKeyboardButton(BUTTON_EB_PUBLISH, callback_data=f"eb_publish_{event_id}")])
     rows.append([_edit_menu_button(event_id)])
     return InlineKeyboardMarkup(rows)
@@ -227,6 +230,11 @@ def get_astro_publish_keyboard(date_str):
     ]])
 
 
+def is_admin_only_booking(event):
+    """True when only admins add and remove people (e.g. a paid lesson): no public booking or release buttons."""
+    return bool(event and event.get('admin_only_booking'))
+
+
 def is_event_full(event):
     if not event:
         return False
@@ -245,7 +253,10 @@ def get_event_booking_keyboard(event_id, event=None, bot_username=None):
     if event is None:
         event = get_event(event_id)
 
-    if is_event_full(event):
+    admin_only = is_admin_only_booking(event)
+    if admin_only:
+        row = [InlineKeyboardButton(BUTTON_ADMIN_ONLY_BOOKING, callback_data=f"adminbook_{event_id}")]
+    elif is_event_full(event):
         label = BUTTON_FULL if accepts_waitlist(event) else BUTTON_SOLD_OUT
         row = [InlineKeyboardButton(label, callback_data=f"full_{event_id}")]
     else:
@@ -257,7 +268,8 @@ def get_event_booking_keyboard(event_id, event=None, bot_username=None):
         clean_username = bot_username.lstrip('@')
         row.append(InlineKeyboardButton(BUTTON_LIST, url=f"https://t.me/{clean_username}?start=subs_{event_id}"))
 
-    row.append(InlineKeyboardButton(BUTTON_UNBOOK, callback_data=f"unbook_{event_id}"))
+    if not admin_only:
+        row.append(InlineKeyboardButton(BUTTON_UNBOOK, callback_data=f"unbook_{event_id}"))
     return InlineKeyboardMarkup([row])
 
 
@@ -290,22 +302,29 @@ def _calendar_button(event, label=BUTTON_CALENDAR):
 
 
 def get_reminder_keyboard(event):
-    """Day-of reminder DM: release a seat (dmunbook_<id>) and add the event to Google Calendar."""
-    row = [InlineKeyboardButton(BUTTON_RELEASE_SEAT, callback_data=f"dmunbook_{event['id']}")]
+    """Day-of reminder DM: release a seat (dmunbook_<id>, not on admin-only events) and add the event to Google Calendar."""
+    row = []
+    if not is_admin_only_booking(event):
+        row.append(InlineKeyboardButton(BUTTON_RELEASE_SEAT, callback_data=f"dmunbook_{event['id']}"))
     calendar = _calendar_button(event)
     if calendar:
         row.append(calendar)
-    return InlineKeyboardMarkup([row])
+    return InlineKeyboardMarkup([row]) if row else None
 
 
 def get_event_mine_keyboard(events):
-    """/event_mine in a private chat: one row per booked event, [➖ title] (mineunbook_<id>) and [📅]."""
+    """/event_mine in a private chat: one row per booked event, [➖ title] (mineunbook_<id>) and [📅].
+
+    Admin-only events (only an admin can free the seat) get just [📅]."""
     rows = []
     for event in events:
-        row = [InlineKeyboardButton(format_release_seat_button(event.get('title') or "Evento"),
-                                    callback_data=f"mineunbook_{event['id']}")]
+        row = []
+        if not is_admin_only_booking(event):
+            row.append(InlineKeyboardButton(format_release_seat_button(event.get('title') or "Evento"),
+                                            callback_data=f"mineunbook_{event['id']}"))
         calendar = _calendar_button(event, label="📅")
         if calendar:
             row.append(calendar)
-        rows.append(row)
+        if row:
+            rows.append(row)
     return InlineKeyboardMarkup(rows) if rows else None

@@ -8,6 +8,7 @@ import logging
 import tempfile
 import textwrap
 from datetime import datetime
+from utils.rich_text import to_plain
 from core import config
 from core.config import FONTS_DIR, MAX_EVENTS_PER_ROW
 from utils.templates.common import ASSOCIATION_ADDRESS
@@ -490,7 +491,7 @@ def create_story_image(event_data, original_image_path, output_dir):
             y += 10
             
             # Draw Extra Info (Dettagli)
-            extra = (event_data.get('extra_info') or '').strip()
+            extra = to_plain(event_data.get('extra_info')).strip()
             if extra:
                 pilmoji.text((margin, y), "🏷️ Dettagli:", font=font_bold, fill=(200, 200, 200))
                 y += font_bold.size + 10
@@ -499,7 +500,7 @@ def create_story_image(event_data, original_image_path, output_dir):
                 y += 20
                 
             # Draw Description
-            desc = (event_data.get('description') or '').strip()
+            desc = to_plain(event_data.get('description')).strip()
             if desc:
                 desc_text = f"📝 {desc}"
                 max_y = STORY_HEIGHT - margin

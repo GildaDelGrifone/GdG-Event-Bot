@@ -2,6 +2,7 @@ import logging
 
 from telegram.error import BadRequest, NetworkError
 
+from utils.rich_text import truncate_html
 from utils.templates.common import CAPTION_LIMIT
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,8 @@ def command_tokens(message):
 
 
 def truncate_caption(text):
-    return text if len(text) <= CAPTION_LIMIT else text[:CAPTION_LIMIT - 4] + "..."
+    """Cuts Telegram HTML to the caption limit, counted on the visible text; never breaks a tag or a link."""
+    return truncate_html(text, CAPTION_LIMIT)
 
 
 def edit_card(query, text, **kwargs):

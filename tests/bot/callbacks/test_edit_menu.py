@@ -7,7 +7,7 @@ from bot.handlers.subscribers import handle_admin_reply
 from bot.state import runtime_state
 from tests.support.config import as_admin_chat
 from tests.support.db import TempDBMixin, create_event
-from tests.support.telegram import admin_update, callback_update, make_context, make_message
+from tests.support.telegram import admin_update, callback_update, make_context, make_message, text_link
 
 
 def _buttons(markup):
@@ -79,6 +79,98 @@ class TestEditMenu(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         self.assertIn("aggiornato", query.answer.call_args.args[0])
         menu = query.message.edit_text.call_args.kwargs["reply_markup"]
         self.assertIn(f"edittype_{self.event_id}", _buttons(menu))
+
+
+
+class TestAdminOnlyToggle(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        self.event_id = create_event(status="approved", title="Pittura", max_seats=2, seats="0/2", booked_seats=2)
+        self.context = make_context()
+
+    async def test_toggle_on_empties_the_waitlist_and_refreshes_the_posts(self):
+        db.join_waitlist(self.event_id, 7, username="anna")
+        update, query = callback_update(f"editadminbook_{self.event_id}", text="Card", message_id=500)
+        with as_admin_chat(), patch("bot.service.edits.update_event_messages", AsyncMock()) as update_messages:
+            await handle_callback_query(update, self.context)
+        event = db.get_event(self.event_id)
+        self.assertEqual((event["admin_only_booking"], event["waitlist_count"]), (1, 0))
+        update_messages.assert_awaited_once()
+        self.assertIn("🔒 Iscrizioni: solo admin", query.message.edit_text.call_args.kwargs["text"])
+        menu = query.message.edit_text.call_args.kwargs["reply_markup"]
+        self.assertIn(f"editadminbook_{self.event_id}", _buttons(menu))
+
+        with as_admin_chat(), patch("bot.service.edits.update_event_messages", AsyncMock()):
+            await handle_callback_query(update, self.context)
+        self.assertEqual(db.get_event(self.event_id)["admin_only_booking"], 0)
+
+
+class TestAdminOnlyRefusedWhileOnEventbrite(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    """Eventbrite would keep selling seats, so admin-only waits until the event is cancelled there."""
+
+    def setUp(self):
+        super().setUp()
+        self.event_id = create_event(status="approved", title="Pittura", max_seats=10, seats="10/10")
+        self.context = make_context()
+
+    def link(self, status):
+        db.set_eventbrite_info(self.event_id, eventbrite_event_id="eb1", eventbrite_url="https://eb.example/e/eb1",
+                               eventbrite_status=status)
+
+    async def toggle(self):
+        update, query = callback_update(f"editadminbook_{self.event_id}", text="Card", message_id=500)
+        with as_admin_chat(), patch("bot.service.edits.update_event_messages", AsyncMock()) as update_messages:
+            await handle_callback_query(update, self.context)
+        return query, update_messages
+
+    async def test_refused_while_bookable_on_eventbrite(self):
+        for status in ("live", "unpublished", "closed", "draft"):
+            with self.subTest(status=status):
+                self.link(status)
+                query, update_messages = await self.toggle()
+                self.assertIn("Annulla su Eventbrite", query.answer.call_args.args[0])
+                self.assertLessEqual(len(query.answer.call_args.args[0]), 200)
+                self.assertEqual(db.get_event(self.event_id)["admin_only_booking"], 0)
+                update_messages.assert_not_awaited()
+
+    async def test_refused_while_an_eventbrite_publish_is_running(self):
+        runtime_state.eventbrite_publishing.add(self.event_id)
+        self.addCleanup(runtime_state.eventbrite_publishing.discard, self.event_id)
+        await self.toggle()
+        self.assertEqual(db.get_event(self.event_id)["admin_only_booking"], 0)
+
+    async def test_allowed_once_cancelled_on_eventbrite_and_turning_off_is_always_allowed(self):
+        self.link("canceled")
+        await self.toggle()
+        self.assertEqual(db.get_event(self.event_id)["admin_only_booking"], 1)
+        self.link("live")
+        await self.toggle()
+        self.assertEqual(db.get_event(self.event_id)["admin_only_booking"], 0)
+
+class TestEditMenuKeepsHiddenLinks(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        self.event_id = create_event(title="Corso", description='Leggi <a href="https://x.it">qui</a> & poi')
+        self.context = make_context()
+        self.context.bot.send_message.return_value = MagicMock(message_id=901)
+        runtime_state.edit_prompts.clear()
+        self.addCleanup(runtime_state.edit_prompts.clear)
+
+    async def test_prompt_shows_the_link_and_the_answer_keeps_it(self):
+        update, _query = callback_update(f"editfield_{self.event_id}_desc", text="Card", message_id=500)
+        with as_admin_chat():
+            await handle_callback_query(update, self.context)
+        prompt = self.context.bot.send_message.call_args.kwargs
+        self.assertEqual(prompt["parse_mode"], "HTML")
+        self.assertIn('Leggi <a href="https://x.it">qui</a> &amp; poi', prompt["text"])
+
+        answer = "Nuova descrizione con il modulo"
+        prompt_msg = make_message(text=f"✏️ Modifica evento #{self.event_id} — Descrizione", message_id=901)
+        reply = admin_update(text=answer, reply_to=prompt_msg, entities=[text_link(answer, "modulo", "https://f.it")])
+        with as_admin_chat(), patch("bot.service.edits.update_event_messages", AsyncMock()):
+            await handle_admin_reply(reply, self.context)
+        self.assertEqual(db.get_event(self.event_id)["description"],
+                         'Nuova descrizione con il <a href="https://f.it">modulo</a>')
 
 
 if __name__ == "__main__":

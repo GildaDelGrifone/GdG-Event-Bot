@@ -190,5 +190,19 @@ class TestScheduling(ResetSentDay, TempDBMixin, unittest.IsolatedAsyncioTestCase
         self.assertIsNone(runtime_state.open_seats_sent_on)
 
 
+
+class TestAdminOnlyMarker(TempDBMixin, unittest.TestCase):
+    def test_admin_only_events_are_listed_with_a_marker(self):
+        event_id = channel_event("Pittura", "11-11-2026", max_seats=10, seats="10/10")
+        db.update_event_field(event_id, "admin_only_booking", 1)
+        channel_event("Libero", "11-11-2026", max_seats=4, seats="4/4")
+
+        [text] = build_open_seats_messages(open_seat_events(NOW))
+
+        self.assertIn("— 10/10 🔒 su prenotazione", text)
+        self.assertIn("— 4/4\n", text + "\n")
+        self.assertNotIn("4/4 🔒", text)
+
+
 if __name__ == "__main__":
     unittest.main()

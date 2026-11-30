@@ -163,7 +163,7 @@ def main():
         "event_edit_title", "event_edit_date",
         "event_edit_system", "event_edit_seats", "event_edit_booked",
         "event_edit_host", "event_edit_extra", "event_edit_extra_add", "event_edit_description",
-        "event_edit_image", "event_edit_type"
+        "event_edit_image", "event_edit_type", "event_edit_booking"
     ]
     for cmd in edit_cmds:
         application.add_handler(CommandHandler(cmd, event_edit_command, block=False))

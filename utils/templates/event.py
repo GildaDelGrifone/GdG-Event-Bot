@@ -1,6 +1,8 @@
 """Public event post, Instagram story and seat texts."""
 import html
 
+from utils.rich_text import sanitize_rich_text, to_plain
+
 
 DISCUSSION_BOOKING_TEXT = "👇 Gestisci qui la tua prenotazione!"
 
@@ -46,11 +48,12 @@ def format_public_event_message(event_data):
     else:
         title = f"{escaped_title}"
         
-    extra = (event_data.get('extra_info') or '').strip()
-    extra_block = f"\n🏷️ Dettagli:\n{html.escape(extra)}\n" if extra else ""
+    # Escaped text with its links (old plain rows give the same result)
+    extra = sanitize_rich_text(event_data.get('extra_info')).strip()
+    extra_block = f"\n🏷️ Dettagli:\n{extra}\n" if extra else ""
 
-    desc = (event_data.get('description') or '').strip()
-    desc_block = f"\n📝 {html.escape(desc)}" if desc else ""
+    desc = sanitize_rich_text(event_data.get('description')).strip()
+    desc_block = f"\n📝 {desc}" if desc else ""
 
     is_rp = bool(event_data.get('is_roleplay'))
     host_label = "Master" if is_rp else "Host"
@@ -80,9 +83,9 @@ def format_instagram_story(event_data):
     is_rp = bool(event_data.get('is_roleplay'))
     host_label = "Master" if is_rp else "Host"
     host = event_data.get('host') or 'N/A'
-    extra = (event_data.get('extra_info') or '').strip()
+    extra = to_plain(event_data.get('extra_info')).strip()
     extra_block = f"\n🏷️ Dettagli:\n{extra}\n" if extra else ""
-    desc = (event_data.get('description') or '').strip()
+    desc = to_plain(event_data.get('description')).strip()
     desc_block = f"\n{desc}" if desc else ""
 
     return (

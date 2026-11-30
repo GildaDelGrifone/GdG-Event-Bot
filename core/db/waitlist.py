@@ -1,6 +1,6 @@
 """Waitlist of a full event: Telegram users queue with the full-event button and get the next free seat automatically."""
 from core.db.connection import db_safe, fetch_all, fetch_one, transaction
-from core.db.seats import _add_telegram_seat, _booked, _capacity, _load_seat_state
+from core.db.seats import _add_telegram_seat, _booked, _capacity, _load_seat_state, is_admin_only
 
 
 def _position(cur, event_id, user_id):
@@ -21,7 +21,7 @@ def join_waitlist(event_id, user_id, username=None, full_name=None):
     with transaction() as cur:
         ev, error = _load_seat_state(cur, event_id)
         # No queue without a positive seat limit: unlimited events never fill, 0/0 is a private table
-        if error or ev['status'] != 'approved' or not _capacity(ev):
+        if error or ev['status'] != 'approved' or not _capacity(ev) or is_admin_only(ev):
             return None, False
         existing = _position(cur, event_id, user_id)
         if existing:
@@ -67,7 +67,7 @@ def promote_waitlist(event_id):
     with transaction() as cur:
         while True:
             ev, error = _load_seat_state(cur, event_id)
-            if error or ev['status'] != 'approved':
+            if error or ev['status'] != 'approved' or is_admin_only(ev):
                 break
             capacity = _capacity(ev)
             if capacity is None or _booked(ev) >= capacity:

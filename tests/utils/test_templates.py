@@ -352,5 +352,22 @@ class TestMessageCatalogue(unittest.TestCase):
         self.assertIn("altri 2 ordini", templates.format_eb_orders_to_cancel(1, 42, hidden=2))
 
 
+class TestHiddenLinksInEventTexts(unittest.TestCase):
+    EVENT = {"title": "Corso", "date": "10-12-2026", "system": "Pittura", "host": "@m", "max_seats": 10,
+             "booked_seats": 0, "extra_info": '• Iscrizioni: <a href="https://f.it/?a=1&amp;b=2">modulo</a>',
+             "description": "Tom & Jerry <3"}
+
+    def test_public_post_renders_the_link(self):
+        text = format_public_event_message(self.EVENT)
+        self.assertIn('🏷️ Dettagli:\n• Iscrizioni: <a href="https://f.it/?a=1&amp;b=2">modulo</a>\n', text)
+        self.assertIn("📝 Tom &amp; Jerry &lt;3", text)  # an old plain row renders as before
+
+    def test_story_text_is_plain(self):
+        text = format_instagram_story(self.EVENT)
+        self.assertIn("• Iscrizioni: modulo\n", text)
+        self.assertIn("Tom & Jerry <3", text)
+        self.assertNotIn("<a", text)
+
+
 if __name__ == "__main__":
     unittest.main()

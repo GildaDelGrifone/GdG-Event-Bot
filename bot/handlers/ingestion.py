@@ -6,10 +6,11 @@ from telegram.ext import ContextTypes
 from core import config
 from bot.common.auth import admin_only, describe_user
 from bot.common.media import download_first_image, download_media_bytes
-from bot.common.messages import command_argument, resolve_message
+from bot.common.messages import resolve_message
 from bot.handlers.albums import buffer_media_group_message, get_media_group_data_from_cache
 from bot.handlers.extraction import handle_event_extraction
 from bot.state import runtime_state
+from utils.rich_text import command_argument_html, message_html
 from utils.templates.public import PROCESSED_REPLY, PROCESSED_TEXT, PROCESS_NO_TEXT, PROCESS_NO_TEXT_IN_REPLY
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ async def process_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await buffer_media_group_message(message, context, is_public_channel)
         return
 
-    text = message.text or message.caption
+    text = message_html(message)  # keeps hidden links; the keyword filter runs on the plain text
     if not text:
         return
 
@@ -86,9 +87,9 @@ async def manual_trigger_command(update: Update, context: ContextTypes.DEFAULT_T
     target_msg = message.reply_to_message or message
     is_reply = target_msg is not message
 
-    text = command_argument(message) or None
+    text = command_argument_html(message) or None
     if not text and is_reply:
-        text = target_msg.text or target_msg.caption
+        text = message_html(target_msg) or None
 
     image_bytes = None
     media_group_id = getattr(target_msg, "media_group_id", None)
