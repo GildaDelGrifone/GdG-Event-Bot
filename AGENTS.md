@@ -680,7 +680,7 @@ GdG-Event-Bot/
 | `OPEN_SEATS_REMINDER_ENABLED` / `OPEN_SEATS_REMINDER_TIME` | (Optional) Daily list of the events from tomorrow on with free seats, posted in the discussion group (§2.4): on/off and time (`HH:MM`) on days without a recap; on recap days with events it follows the published recap instead. Needs a restart | `true`, `16:00` |
 | `EVENT_DURATION_HOURS` | (Optional) Game night length used by the Google Calendar links (default: `EVENTBRITE_EVENT_DURATION_HOURS`) | `4` |
 | `EVENT_START_TIME` | (Optional) Game night start time (`HH:MM`) shown in the recap texts ("Ci vediamo alle ...") and the recap story footer; also the default of `EVENTBRITE_DEFAULT_START_TIME` and of `utils.date_utils.extract_event_datetime` | `20:45` |
-| `RECAP_CONTACTS` | (Optional) Comma-separated Telegram handles to contact to propose an event, used in the recap texts and the article prompt | `@Destard,@ManueleAbi` |
+| `RECAP_CONTACTS` | (Optional) Comma-separated Telegram handles to contact to propose an event, used in the recap texts and the article prompt | `@Destard,@steucestari,@ManueleAbi` |
 | `MAX_EVENTS_PER_ROW` | (Optional) Maximum number of event images per row in collages. Numeric settings (this and the `EVENTBRITE_*` numbers) fall back to their default on a typo (`_env_int` / `_env_float`) | `4` |
 | `EVENTBRITE_TOKEN` | (Optional) Eventbrite private OAuth token | `ABC...` |
 | `EVENTBRITE_ORGANIZATION_ID` | (Optional) Eventbrite organization ID (`scripts/eventbrite_setup.py --orgs`) | `1234567890` |

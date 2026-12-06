@@ -70,7 +70,7 @@ BGG_API_TOKEN = os.getenv("BGG_API_TOKEN")
 # Start time of a game night, shown in the recap texts and story image
 EVENT_START_TIME = "%02d:%02d" % _env_time("EVENT_START_TIME", "20:45")
 # Telegram handles that members can contact to propose an event (recap texts, WordPress article)
-RECAP_CONTACTS = _env_list("RECAP_CONTACTS", "@Destard,@ManueleAbi")
+RECAP_CONTACTS = _env_list("RECAP_CONTACTS", "@Destard,@steucestari,@ManueleAbi")
 
 # Where the post-recap article goes: "astro" (static site via GitHub + R2) or "wordpress"
 ARTICLE_BACKEND = _env_choice("ARTICLE_BACKEND", ("astro", "wordpress"), "astro")
