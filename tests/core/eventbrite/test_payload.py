@@ -46,6 +46,11 @@ class TestStartEnd(unittest.TestCase):
         self.assertEqual((start.hour, start.minute), (17, 30))
         self.assertEqual((end - start).total_seconds(), 2.5 * 3600)
 
+    def test_the_events_own_duration_wins_over_the_default(self):
+        with eventbrite_credentials(EVENTBRITE_EVENT_DURATION_HOURS=4):
+            start, end = event_start_end(event(duration_minutes=90), now=NOW)
+        self.assertEqual((end - start).total_seconds(), 90 * 60)
+
     def test_past_and_missing_dates_raise(self):
         with eventbrite_credentials():
             with self.assertRaisesRegex(ValueError, "data nel passato"):
@@ -116,6 +121,19 @@ class TestDescriptionModules(unittest.TestCase):
         self.assertIn("<p>Una grande avventura</p>", text)
         self.assertIn("<em>Gilda del Grifone, Via Ada Negri 8/A, Torino</em>", text)
         self.assertIn('<a href="https://t.me/c/1/2">Evento su Telegram</a>', text)
+
+    def test_header_comes_first_and_keeps_its_formatting(self):
+        text = self.html(eventbrite_header='<b>Alla fiera</b>\nServe il <a href="https://example.com">biglietto</a>')
+        self.assertTrue(text.startswith(
+            '<p>&lt;b&gt;Alla fiera&lt;/b&gt;</p><p>Serve il <a href="https://example.com">biglietto</a></p>'
+            '<p><b>Sistema:</b>'))
+
+    def test_club_address_only_at_the_default_venue(self):
+        address = "Via Ada Negri"
+        with eventbrite_credentials():
+            self.assertIn(address, self.html(eventbrite_venue_id=None))
+            self.assertIn(address, self.html(eventbrite_venue_id="venue1"))
+            self.assertNotIn(address, self.html(eventbrite_venue_id="oval"))
 
     def test_total_seats_are_listed_but_not_for_unlimited_or_zero(self):
         self.assertIn("<p><b>Posti totali:</b> 6</p>", self.html(max_seats=6))
