@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from core.eventbrite import events, tickets
+from core.eventbrite import EventbriteError, events, tickets
 from tests.support.config import eventbrite_credentials
 
 
@@ -39,6 +39,36 @@ class TestEvents(unittest.TestCase):
         mock_post.assert_called_once_with(
             "/events/1/structured_content/3/",
             json={"modules": [{"type": "text"}], "publish": True, "purpose": "listing"})
+
+
+class TestListOrganizationEvents(unittest.TestCase):
+    def test_one_call_with_ticket_classes_keyed_by_event_id(self):
+        with eventbrite_credentials(), patch("core.eventbrite.client.eb_get") as mock_get:
+            mock_get.return_value = {"events": [{"id": "11", "status": "live"}, {"id": 12, "status": "canceled"}],
+                                     "pagination": {"has_more_items": False}}
+            result = events.list_organization_events()
+        self.assertEqual(result, {"11": {"id": "11", "status": "live"}, "12": {"id": 12, "status": "canceled"}})
+        mock_get.assert_called_once()
+        path, params = mock_get.call_args.args
+        self.assertEqual(path, "/organizations/org1/events/")
+        self.assertEqual(params["expand"], "ticket_classes")
+        self.assertEqual(params["page_size"], 200)
+        self.assertEqual(params["time_filter"], "current_future")
+        self.assertEqual(set(params["status"].split(",")), {"live", "started", "ended", "completed", "canceled", "draft"})
+
+    def test_follows_pagination(self):
+        pages = [{"events": [{"id": "1"}], "pagination": {"has_more_items": True, "continuation": "c2"}},
+                 {"events": [{"id": "2"}], "pagination": {"has_more_items": False}}]
+        with eventbrite_credentials(), patch("core.eventbrite.client.eb_get", side_effect=pages) as mock_get:
+            self.assertEqual(set(events.list_organization_events()), {"1", "2"})
+        self.assertEqual(mock_get.call_args_list[1].args[1]["continuation"], "c2")
+
+    def test_a_failed_page_raises_instead_of_returning_a_partial_list(self):
+        pages = [{"events": [{"id": "1"}], "pagination": {"has_more_items": True, "continuation": "c2"}},
+                 EventbriteError(503, "SERVICE_UNAVAILABLE", "down")]
+        with eventbrite_credentials(), patch("core.eventbrite.client.eb_get", side_effect=pages):
+            with self.assertRaises(EventbriteError):
+                events.list_organization_events()
 
 
 @patch("core.eventbrite.events.eb_delete")

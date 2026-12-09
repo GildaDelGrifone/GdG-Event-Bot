@@ -30,6 +30,8 @@ class PollCase(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         poller._pending_releases.clear()
         poller._release_times.clear()
         self.get_event_mock = patch("bot.service.eventbrite_poll.get_eventbrite_event", side_effect=self.eb_event).start()
+        self.unlisted = set()  # Eventbrite ids left out of the organization list (the poller then fetches them alone)
+        self.list_mock = patch("bot.service.eventbrite_poll.list_organization_events", side_effect=self.org_list).start()
         self.orders_mock = patch("bot.service.eventbrite_poll.fetch_active_orders",
                                  side_effect=lambda eb_id: dict(self.orders)).start()
         self.update_messages = patch("bot.service.eventbrite_poll.update_event_messages", new_callable=AsyncMock).start()
@@ -42,6 +44,11 @@ class PollCase(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         if self.sold is not None:
             event["ticket_classes"] = [{"name": "Posto", "quantity_total": 4, "quantity_sold": self.sold}]
         return event
+
+    def org_list(self):
+        """The one organization-wide answer of a poll, built from the same per-event state the tests set."""
+        return {e["eventbrite_event_id"]: self.eb_event(e["eventbrite_event_id"])
+                for e in db.get_eventbrite_tracked_events() if e["eventbrite_event_id"] not in self.unlisted}
 
     def make_event(self, status="approved", date="06-11-2099", eb_id="eb1", **overrides):
         fields = dict(title="Avventura <D&D>", date=f"Venerdì {date} 21:00", normalized_date=date, max_seats=4,
@@ -220,6 +227,7 @@ class TestCancellationDetection(PollCase):
     async def test_an_event_deleted_by_hand_is_unlinked_once_and_no_longer_polled(self):
         event_id = self.make_event()
         db.update_event_field(event_id, "admin_message_id", 777)
+        self.unlisted.add("eb1")  # deleted: gone from the list, and its own call answers NOT_FOUND
         self.get_event_mock.side_effect = EventbriteError(404, "NOT_FOUND", "The event does not exist")
 
         with self.assertNoLogs("bot.service.eventbrite_poll", level="ERROR"):
@@ -237,9 +245,28 @@ class TestCancellationDetection(PollCase):
 
     async def test_other_fetch_errors_keep_the_link(self):
         event_id = self.make_event()
+        self.unlisted.add("eb1")
         self.get_event_mock.side_effect = EventbriteError(500, "SERVER_ERROR", "boom")
         await poll_eventbrite_bookings(self.bot)
         self.assertEqual(db.get_event(event_id)["eventbrite_event_id"], "eb1")
+        self.assertEqual(self.admin_texts(), [])
+
+    async def test_missing_from_the_list_alone_never_unlinks(self):
+        event_id = self.make_event()
+        self.unlisted.add("eb1")  # the list left it out, but its own call still finds it
+        self.orders = {"o1": ("Mario R.", 1)}
+        await poll_eventbrite_bookings(self.bot)
+        self.assertEqual(db.get_event(event_id)["eventbrite_event_id"], "eb1")
+        self.assertEqual(db.get_event(event_id)["booked_seats"], 1)
+        self.assertEqual([c.args[0] for c in self.get_event_mock.call_args_list], ["eb1"])
+
+    async def test_a_cancelled_status_in_the_list_is_confirmed_before_acting(self):
+        event_id = self.make_event()
+        self.list_mock.side_effect = lambda: {"eb1": {"id": "eb1", "status": "canceled"}}  # stale list entry
+        await poll_eventbrite_bookings(self.bot)  # its own call says live
+
+        self.assertEqual([c.args[0] for c in self.get_event_mock.call_args_list], ["eb1"])
+        self.assertEqual(db.get_event(event_id)["eventbrite_status"], "live")
         self.assertEqual(self.admin_texts(), [])
 
     async def test_events_already_cancelled_on_eventbrite_are_not_polled(self):
@@ -271,24 +298,64 @@ class TestCycle(PollCase):
         self.make_event(eb_id=None)
         self.make_event(eb_id="eb-old", date="01-01-2020")
         self.make_event(eb_id="eb-pending", status="pending")
+        self.orders = {"o1": ("Mario R.", 1)}
 
         await poll_eventbrite_bookings(self.bot)
 
-        self.assertEqual([c.args[0] for c in self.get_event_mock.call_args_list], ["eb1"])
-        self.assertEqual(db.get_event(tracked)["eventbrite_event_id"], "eb1")
+        self.orders_mock.assert_called_once_with("eb1")
+        self.assertEqual(db.get_event(tracked)["booked_seats"], 1)
+
+    async def test_one_list_call_per_cycle_whatever_the_number_of_events(self):
+        for n in range(5):
+            self.make_event(eb_id=f"eb{n}")
+        await poll_eventbrite_bookings(self.bot)
+        self.list_mock.assert_called_once_with()
+        self.get_event_mock.assert_not_called()  # every event was in the list
+
+    async def test_nothing_tracked_makes_no_call(self):
+        await poll_eventbrite_bookings(self.bot)
+        self.list_mock.assert_not_called()
 
     async def test_rate_limit_stops_the_cycle(self):
         self.make_event(eb_id="eb1")
         self.make_event(eb_id="eb2")
+        self.list_mock.side_effect = EventbriteError(429, "HIT_RATE_LIMIT", "slow down")
+
+        with self.assertLogs("bot.service.eventbrite_poll", level="WARNING") as logs:
+            await poll_eventbrite_bookings(self.bot)
+
+        self.assertTrue(any("rate limit" in line for line in logs.output))
+        self.get_event_mock.assert_not_called()
+        self.orders_mock.assert_not_called()
+
+    async def test_rate_limit_on_a_single_fetch_stops_the_cycle(self):
+        self.make_event(eb_id="eb1")
+        self.make_event(eb_id="eb2")
+        self.unlisted.update({"eb1", "eb2"})
         self.get_event_mock.side_effect = EventbriteError(429, "HIT_RATE_LIMIT", "slow down")
 
         await poll_eventbrite_bookings(self.bot)
 
         self.assertEqual(self.get_event_mock.call_count, 1)
 
+    async def test_a_failed_list_skips_the_cycle_without_touching_anything(self):
+        event_id = self.make_event()
+        self.orders = {"o1": ("Mario R.", 1)}
+        for error in (EventbriteError(503, "SERVICE_UNAVAILABLE", "down"), TimeoutError("slow")):
+            self.list_mock.side_effect = error
+            with self.assertLogs("bot.service.eventbrite_poll", level="WARNING") as logs:
+                await poll_eventbrite_bookings(self.bot)
+            self.assertTrue(any("skipping this poll cycle" in line for line in logs.output))
+        self.get_event_mock.assert_not_called()  # an outage is not answered with one call per event
+        self.orders_mock.assert_not_called()
+        self.assertEqual(db.get_event(event_id)["booked_seats"], 0)
+        self.assertIsNone(db.get_event(event_id)["eventbrite_synced_at"])
+        self.update_messages.assert_not_awaited()
+
     async def test_other_errors_only_skip_that_event(self):
         first = self.make_event(eb_id="eb1")
         second = self.make_event(eb_id="eb2")
+        self.unlisted.update({"eb1", "eb2"})  # both fetched alone: the first one fails
         self.get_event_mock.side_effect = [
             EventbriteError(500, "SERVER_ERROR", "boom"), {"id": "eb2", "status": "live"},
         ]
@@ -406,8 +473,9 @@ class TestQuantitySoldShortcut(PollCase):
         for _ in range(3):
             await self.poll(advance_minutes=2)
 
-        self.assertEqual(self.orders_mock.call_count, 1)  # three more polls, one call each: the event only
-        self.assertEqual(self.get_event_mock.call_count, 4)
+        self.assertEqual(self.orders_mock.call_count, 1)  # three more polls, one call each: the list only
+        self.assertEqual(self.list_mock.call_count, 4)
+        self.get_event_mock.assert_not_called()
         self.update_messages.assert_not_awaited()
         self.assertIsNotNone(db.get_event(event_id)["eventbrite_synced_at"])
 
@@ -648,6 +716,44 @@ class TestReleaseConfirmation(PollCase):
         self.assertEqual(db.get_event(event_id)["booked_seats"], 1)
         self.assertTrue(any("order o1 (Mario R.) 0 -> 1 seats" in line for line in logs.output))
 
+    async def test_a_failed_list_neither_confirms_nor_clears_a_pending_drop(self):
+        event_id = await self.booked_event()
+        self.sold, self.orders = 0, {}
+        await self.poll()  # first sight of the drop: waiting
+        self.assertIn(event_id, poller._pending_releases)
+
+        self.list_mock.side_effect = EventbriteError(503, "SERVICE_UNAVAILABLE", "down")
+        await self.poll()  # outage: must not count as the second fetch
+        self.assertIn(event_id, poller._pending_releases)
+        self.assertEqual(db.get_event(event_id)["booked_seats"], 1)
+
+        self.list_mock.side_effect = self.org_list
+        await self.poll()  # the second real fetch agrees: released once
+        self.assertEqual(db.get_event(event_id)["booked_seats"], 0)
+        self.assertEqual(len(self.discussion_calls()), 1)
+
+    async def test_a_glitch_in_the_list_alone_changes_nothing(self):
+        event_id = await self.booked_event()
+        for sold in (0, 1, 0, 1):  # the list's count flaps, the orders stay intact
+            self.sold = sold
+            await self.poll()
+        self.assertEqual(db.get_event(event_id)["booked_seats"], 1)
+        self.update_messages.assert_not_awaited()
+        self.assertEqual(self.discussion_calls(), [])
+        self.assertEqual(poller._pending_releases, {})
+
+    async def test_a_list_and_orders_flapping_together_never_announce(self):
+        event_id = await self.booked_event()
+        for _ in range(3):
+            self.sold, self.orders = 0, {}
+            await self.poll()
+            self.sold, self.orders = 1, {"o1": ("Giovanni F.", 1)}
+            await self.poll()
+        self.assertEqual(self.list_mock.call_count, 7)  # booked_event's poll + six
+        self.get_event_mock.assert_not_called()
+        self.assertEqual(self.discussion_calls(), [])
+        self.assertEqual(db.get_event(event_id)["booked_seats"], 1)
+
 
 class TestChurn(PollCase):
     """Repeated Eventbrite releases by one name on one live event silence that name and alert the admins."""
@@ -780,6 +886,7 @@ class TestChurn(PollCase):
         event_id = self.make_event()
         await self.cycle("o0")
         self.assertIn((event_id, "Giovanni F."), poller._release_times)
+        self.unlisted.add("eb1")
         self.get_event_mock.side_effect = EventbriteError(404, "NOT_FOUND", "gone")
         await self.poll()
         self.assertNotIn((event_id, "Giovanni F."), poller._release_times)
