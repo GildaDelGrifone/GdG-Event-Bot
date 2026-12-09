@@ -69,6 +69,18 @@ class TestRoleplayTypeDatabase(TempDBMixin, unittest.TestCase):
         ev_bg_id = db.insert_event({"title": "Wingspan", "host": "Elizabeth", "is_roleplay": False}, None, "Wingspan raw")
         self.assertEqual(db.get_event(ev_bg_id)["is_roleplay"], 0)
 
+    def test_duration_and_header_are_stored(self):
+        ev_id = db.insert_event({"title": "Oneshot", "duration_minutes": 90, "eventbrite_header": "Fiera <i>x</i>"},
+                                None, "raw")
+        stored = db.get_event(ev_id)
+        self.assertEqual(stored["duration_minutes"], 90)
+        self.assertEqual(stored["eventbrite_header"], "Fiera &lt;i&gt;x&lt;/i&gt;")
+        plain = db.get_event(db.insert_event({"title": "Serata"}, None, "raw"))
+        self.assertIsNone(plain["duration_minutes"])
+        self.assertIsNone(plain["eventbrite_header"])
+        self.assertTrue(db.update_event_field(ev_id, "eventbrite_header", "Altro"))
+        self.assertEqual(db.get_event(ev_id)["eventbrite_header"], "Altro")
+
     def test_update_event_field_is_roleplay(self):
         ev_id = db.insert_event({"title": "Game Night", "host": "Alex", "is_roleplay": 0}, None, "Game Night raw")
         self.assertEqual(db.get_event(ev_id)["is_roleplay"], 0)

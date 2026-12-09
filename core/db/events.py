@@ -8,7 +8,7 @@ EDITABLE_EVENT_FIELDS = frozenset({
     'title', 'date', 'normalized_date', 'system', 'host',
     'seats', 'booked_seats', 'max_seats', 'description', 'extra_info',
     'discussion_message_id', 'discussion_chat_id', 'image_path', 'is_roleplay',
-    'admin_message_id', 'admin_only_booking',
+    'admin_message_id', 'admin_only_booking', 'duration_minutes', 'eventbrite_header',
 })
 _MESSAGE_ID_COLUMNS = frozenset({'telegram_message_id', 'discussion_message_id', 'admin_message_id'})
 # Written only by the Eventbrite service, never through /event_edit_*
@@ -18,7 +18,7 @@ EVENTBRITE_FIELDS = frozenset({
 })
 _TRUTHY_ROLEPLAY = (True, 1, '1', 'true', 'True')
 # Stored as escaped text with http(s)/tg links only (utils.rich_text), whoever writes them
-RICH_TEXT_FIELDS = frozenset({'description', 'extra_info'})
+RICH_TEXT_FIELDS = frozenset({'description', 'extra_info', 'eventbrite_header'})
 
 
 @db_safe()
@@ -31,8 +31,9 @@ def insert_event(event_data, image_path, original_text, message_link=None, teleg
     return execute(
         '''
         INSERT INTO events (title, date, normalized_date, system, host, seats, booked_seats, max_seats, description,
-                            extra_info, original_text, image_path, status, is_recap, message_link, telegram_message_id, is_roleplay)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)
+                            extra_info, original_text, image_path, status, is_recap, message_link, telegram_message_id, is_roleplay,
+                            duration_minutes, eventbrite_header)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)
         ''',
         (
             event_data.get('title', ''),
@@ -50,6 +51,8 @@ def insert_event(event_data, image_path, original_text, message_link=None, teleg
             message_link,
             telegram_message_id,
             1 if event_data.get('is_roleplay') in _TRUTHY_ROLEPLAY else 0,
+            event_data.get('duration_minutes'),
+            sanitize_rich_text(event_data.get('eventbrite_header')) or None,
         ),
     )
 

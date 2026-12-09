@@ -28,6 +28,9 @@ def event_start_end(event, now=None):
     start = local_start.replace(tzinfo=ZoneInfo(config.EVENTBRITE_TIMEZONE)).astimezone(timezone.utc)
     if start <= (now or datetime.now(timezone.utc)):
         raise ValueError("data nel passato")
+    # The event's own length (e.g. a timed convention slot), else the configured default
+    if event.get("duration_minutes"):
+        return start, start + timedelta(minutes=int(event["duration_minutes"]))
     return start, start + timedelta(hours=config.EVENTBRITE_EVENT_DURATION_HOURS)
 
 
@@ -82,7 +85,7 @@ def _paragraphs(text):
 
 def description_modules(event):
     """One structured-content text module; the HTML uses only p, b, em, ul, li and a."""
-    parts = []
+    parts = _paragraphs(event.get("eventbrite_header"))  # Eventbrite-only note on top (e.g. "held at a convention")
     if (event.get("system") or "").strip():
         parts.append(f"<p><b>Sistema:</b> {html.escape(event['system'].strip())}</p>")
     if (event.get("host") or "").strip():
@@ -94,7 +97,10 @@ def description_modules(event):
         parts.append("<p><b>Dettagli:</b></p>")
         parts.extend(_paragraphs(event["extra_info"]))
     parts.extend(_paragraphs(event.get("description")))
-    parts.append(f"<p><em>{html.escape(ASSOCIATION_ADDRESS)}</em></p>")
+    # The club's address only for events at the default venue (or with none stored): elsewhere it would mislead
+    venue_id = event.get("eventbrite_venue_id")
+    if not venue_id or str(venue_id) == str(config.EVENTBRITE_VENUE_ID):
+        parts.append(f"<p><em>{html.escape(ASSOCIATION_ADDRESS)}</em></p>")
     if event.get("message_link"):
         parts.append(f'<p><a href="{html.escape(event["message_link"], quote=True)}">Evento su Telegram</a></p>')
     return [{
