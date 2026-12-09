@@ -1,8 +1,13 @@
 """Polls Eventbrite for booking changes and mirrors them into the shared seat pool.
 
-Each poll fetches the event (one call) and compares its `quantity_sold` with the Eventbrite seats we have stored. The
-orders (needed for the attendees' names) are fetched only when they differ, plus a full check every
-EVENTBRITE_FULL_SYNC_MINUTES as a safety net (e.g. one person cancels while another books between two polls).
+Each poll reads every event of the organization in one call (list_organization_events, with ticket_classes) and compares
+each tracked event's `quantity_sold` with the Eventbrite seats we have stored. The orders (needed for the attendees'
+names) are fetched, per event, only when they differ, plus a full check every EVENTBRITE_FULL_SYNC_MINUTES as a safety
+net (e.g. one person cancels while another books between two polls). A tracked event missing from the list (ended
+yesterday, deleted by hand) is fetched on its own, and only that call's NOT_FOUND unlinks it. If the list call fails, the
+whole cycle is skipped: nothing changes, a drop waiting for confirmation stays waiting, and an outage is not answered
+with one extra call per event. A `canceled` status in the list is confirmed by the event's own call before acting on it,
+since recording a cancellation cannot be undone.
 
 New and bigger orders are applied at once. A smaller or missing order is applied only when two consecutive orders fetches
 agree: Eventbrite sometimes answers with a list that briefly lacks an order (eventually consistent, degraded responses),
@@ -13,8 +18,9 @@ Churn: EVENTBRITE_CHURN_RELEASES releases by the same name on the same live even
 silence that name's announcements on that event (saved in eventbrite_mutes) and send the admins one alert with the
 name's order-cancel links and a [🔔 Riattiva annunci] button. Seats keep syncing; only the announcements stop.
 
-Budget: about one call per tracked event per poll. With 10 events every 2 minutes that is about 300 calls per hour (plus
-the periodic full checks), under Eventbrite's limits of 2,000 calls/hour and 48,000/day per application.
+Budget: one list call per poll whatever the number of events, plus an orders call per event only on a change or a
+full check: about 60 calls per hour at a 1-minute poll plus ~2 per tracked event per hour for the full checks, under
+Eventbrite's limits of 2,000 calls/hour and 48,000/day per application.
 """
 import asyncio
 import logging
@@ -35,7 +41,9 @@ from core.db import (
     mute_eventbrite_name,
     set_eventbrite_info,
 )
-from core.eventbrite import EventbriteError, eventbrite_enabled, fetch_active_orders, get_event as get_eventbrite_event
+from core.eventbrite import (
+    EventbriteError, eventbrite_enabled, fetch_active_orders, get_event as get_eventbrite_event, list_organization_events,
+)
 from utils.templates.common import format_event_title_link, format_seats_count
 from utils.templates.eventbrite import (
     format_eb_churn_alert, format_eb_overbooking, format_eb_poll_booked, format_eb_poll_event_cancelled, format_eb_poll_released,
@@ -183,10 +191,11 @@ async def _announce(ctx, event, changes):
             await notify_admin(ctx, config.ADMIN_CHAT_ID, text, event_id=event['id'], parse_mode="HTML")
 
 
-async def _poll_event(ctx, event):
-    event_id, eb_id = event['id'], event['eventbrite_event_id']
+async def _fetch_one(ctx, event):
+    """The event's own Eventbrite JSON, or None when it was deleted by hand (then unlinked here)."""
+    event_id = event['id']
     try:
-        eb_event = await asyncio.to_thread(get_eventbrite_event, eb_id)
+        return await asyncio.to_thread(get_eventbrite_event, event['eventbrite_event_id'])
     except EventbriteError as e:
         if not is_gone(e):
             raise
@@ -195,7 +204,20 @@ async def _poll_event(ctx, event):
         _pending_releases.pop(event_id, None)
         forget_churn(event_id)
         _mismatch_logged.discard(event_id)
+        return None
+
+
+async def _poll_event(ctx, event, listed=None):
+    """One event's sync. `listed` is its entry in this cycle's organization list (None: fetch the event on its own)."""
+    event_id, eb_id = event['id'], event['eventbrite_event_id']
+    eb_event = listed if listed is not None else await _fetch_one(ctx, event)
+    if eb_event is None:
         return
+    # Recording a cancellation cannot be undone: a list entry saying so is confirmed by the event's own call first
+    if listed is not None and listed.get('status') == 'canceled' and event.get('eventbrite_status') != 'canceled':
+        eb_event = await _fetch_one(ctx, event)
+        if eb_event is None:
+            return
     await _check_cancellation(ctx, event, eb_event)
 
     # Same number sold as the seats we hold: nobody booked or cancelled, so the orders call would be wasted
@@ -267,9 +289,21 @@ async def poll_eventbrite_bookings(bot):
     if not eventbrite_enabled():
         return
     ctx = SimpleNamespace(bot=bot)  # the services only use context.bot
-    for event in get_eventbrite_tracked_events():
+    tracked = get_eventbrite_tracked_events()
+    if not tracked:
+        return
+    # One call for every event; if it fails nothing is read or changed this cycle (pending drops stay pending)
+    try:
+        listed = await asyncio.to_thread(list_organization_events)
+    except Exception as e:  # HTTP error, timeout, broken page: never a partial list
+        if getattr(e, 'error', None) == RATE_LIMIT_ERROR:
+            logger.warning("Eventbrite rate limit hit; stopping this poll cycle.")
+        else:
+            logger.warning(f"Eventbrite event list unavailable ({e}); skipping this poll cycle.")
+        return
+    for event in tracked:
         try:
-            await _poll_event(ctx, event)
+            await _poll_event(ctx, event, listed=listed.get(str(event['eventbrite_event_id'])))
         except EventbriteError as e:
             if e.error == RATE_LIMIT_ERROR:
                 logger.warning("Eventbrite rate limit hit; stopping this poll cycle.")
