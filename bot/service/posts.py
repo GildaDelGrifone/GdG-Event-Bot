@@ -16,6 +16,17 @@ from bot.service.waitlist import announce_promotions
 
 logger = logging.getLogger(__name__)
 
+# One lock per event: buttons run concurrently (block=False in main.py), so two refreshes of the same event could
+# overlap and an older render (e.g. one that waited out a flood-control RetryAfter) could overwrite a newer one
+_event_locks = {}
+
+
+def _event_lock(event_id):
+    lock = _event_locks.get(event_id)
+    if lock is None:
+        lock = _event_locks[event_id] = asyncio.Lock()
+    return lock
+
 
 async def _execute_with_retry(coro_fn, max_retries=2):
     """Runs coro_fn(), retrying when Telegram rate-limits us (RetryAfter)."""
@@ -128,12 +139,22 @@ async def _sync_discussion_reply(bot, event_id, event, keyboard, current_query):
 
 async def update_event_messages(context, event_id, event=None, current_query=None, update_image=False, eventbrite_content=False,
                                 eventbrite_type_changed=False):
-    """Re-renders an event's public channel post and discussion-group booking reply, then syncs Eventbrite (if linked)."""
-    if event is None:
-        event = get_event(event_id)
-    if not event:
-        return
+    """Re-renders an event's public channel post and discussion-group booking reply, then syncs Eventbrite (if linked).
 
+    Refreshes of one event run one after another (per-event lock) and each reads the event from the DB once it holds
+    the lock, so concurrent button presses always leave the posts showing the latest state. `event` is only a fallback
+    for a row the DB cannot return."""
+    async with _event_lock(event_id):
+        event = get_event(event_id) or event
+        if not event:
+            return
+        await _update_event_messages_locked(context, event_id, event, current_query, update_image, eventbrite_content,
+                                            eventbrite_type_changed)
+
+
+async def _update_event_messages_locked(context, event_id, event, current_query, update_image, eventbrite_content,
+                                        eventbrite_type_changed):
+    """The body of update_event_messages, run while holding the event's lock."""
     # Every seat change ends here, so this is where a freed seat goes to the first person on the waitlist
     promoted = []
     if event.get('status') == 'approved':

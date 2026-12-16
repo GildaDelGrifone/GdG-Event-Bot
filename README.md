@@ -498,6 +498,7 @@ All maintenance utilities are located in the `scripts/` directory:
   - `bot/event_generator/`: the `/event_generate` feature.
   - `bot/common/`: shared helpers (`@admin_only`, seat parsing, media downloads, HTML/reply fallbacks, admin preview cards).
   - Runtime state lives in `bot/state.py`.
+- **Non-blocking buttons and public commands:** the inline buttons and `/start`, `/event_next`, `/event_mine`, `/event_subs` run as separate tasks (`block=False`), so someone spamming them, or a Telegram flood-control wait while their post is edited, never holds back the rest of the bot. Refreshes of the same event's posts run one at a time and always show the latest counts.
   - `core/` holds the services:
     - `core/db/`: SQLite data access, imported as `from core.db import ...`.
     - `core/scheduler/`: the APScheduler jobs (recap, archiving, repost digest) plus `runner.py`.

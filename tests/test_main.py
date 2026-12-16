@@ -10,12 +10,14 @@ from main import global_error_handler, main, post_init, warn_if_boto3_missing
 from bot.common.auth import drop_commands_outside_command_chats
 from bot.service.open_seats import scheduled_open_seats_reminder
 from bot.service.reminders import send_event_reminders
-from bot.handlers.recap import recap_article_generate_command, recap_reminder_send_command
+from bot.handlers.recap import handle_discussion_forward, recap_article_generate_command, recap_reminder_send_command
 from bot.handlers.albums import cache_admin_media_group
 from bot.handlers.edit import event_edit_command
 from bot.handlers.eventbrite import event_publish_eventbrite_command
 from bot.handlers.event_status import event_cancel_command, event_cancel_eventbrite_command, event_delete_command
-from bot.handlers.ingestion import manual_trigger_command
+from bot.callbacks.router import handle_callback_query
+from bot.handlers.ingestion import manual_trigger_command, process_message
+from bot.handlers.public import event_mine_command, event_next_command, event_subs_command, start_command
 from bot.service.eventbrite_cleanup import delete_cancelled_eventbrite_events
 from bot.service.eventbrite_poll import poll_eventbrite_bookings
 from tests.support.config import patched_config
@@ -80,6 +82,8 @@ class TestHandlerRegistration(unittest.IsolatedAsyncioTestCase):
         with patch("main.init_db"), \
              patch("main.Application.builder", return_value=mock_builder), \
              patch("main.ADMIN_CHAT_ID", "999"), \
+             patch("main.PUBLIC_CHANNEL_ID", "-100123"), \
+             patch("main.DISCUSSION_GROUP_ID", "-100456"), \
              patch("main.TELEGRAM_BOT_TOKEN", "fake_token"), \
              patched_config(TELEGRAM_BOT_TOKEN="fake_token", ADMIN_CHAT_ID="999"):
             try:
@@ -96,6 +100,19 @@ class TestHandlerRegistration(unittest.IsolatedAsyncioTestCase):
 
         # event_process, ep, 10 edit commands, CaptionRegex event_edit_, CaptionRegex ep, cache_admin_media_group
         self.assertGreaterEqual(matched, 15)
+
+        # Anyone can trigger buttons and the private-chat commands: they must not hold back other updates
+        public = {handle_callback_query, start_command, event_next_command, event_mine_command, event_subs_command}
+        public_handlers = [h for h, _ in added_handlers if getattr(h, "callback", None) in public]
+        self.assertEqual({h.callback for h in public_handlers}, public)
+        for handler in public_handlers:
+            self.assertFalse(handler.block, f"{handler.callback.__name__} should have block=False")
+        # Their order matters: channel posts and discussion forwards stay blocking, like the command gate
+        ordered = {process_message, handle_discussion_forward, drop_commands_outside_command_chats}
+        ordered_handlers = [h for h, _ in added_handlers if getattr(h, "callback", None) in ordered]
+        self.assertEqual({h.callback for h in ordered_handlers}, ordered)
+        for handler in ordered_handlers:
+            self.assertTrue(handler.block, f"{handler.callback.__name__} should stay blocking")
 
     async def test_post_init_sets_bot_commands(self):
         mock_app = MagicMock()
