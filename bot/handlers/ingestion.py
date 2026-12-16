@@ -75,19 +75,15 @@ async def process_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-@admin_only()
-async def manual_trigger_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """/event_process (/ep): text comes from the command, else the replied message, else the album caption."""
-    message = resolve_message(update)
-    if not message:
-        return
+async def resolve_process_input(message, command_text):
+    """Text and image of an /event_process-like command: (text, image_bytes, target_msg, is_reply).
 
-    logger.info(f"{describe_user(update.effective_user)} manually triggered event processing (/event_process).")
-
+    The text is `command_text` (what follows the command, links kept), else the replied message, else the caption
+    of the replied album; the image is the album collage or the first photo of the replied (or same) message."""
     target_msg = message.reply_to_message or message
     is_reply = target_msg is not message
 
-    text = command_argument_html(message) or None
+    text = command_text or None
     if not text and is_reply:
         text = message_html(target_msg) or None
 
@@ -99,6 +95,19 @@ async def manual_trigger_command(update: Update, context: ContextTypes.DEFAULT_T
 
     if image_bytes is None:
         image_bytes = await download_first_image(target_msg)
+    return text, image_bytes, target_msg, is_reply
+
+
+@admin_only()
+async def manual_trigger_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/event_process (/ep): text comes from the command, else the replied message, else the album caption."""
+    message = resolve_message(update)
+    if not message:
+        return
+
+    logger.info(f"{describe_user(update.effective_user)} manually triggered event processing (/event_process).")
+
+    text, image_bytes, target_msg, is_reply = await resolve_process_input(message, command_argument_html(message))
 
     if not text:
         if is_reply:

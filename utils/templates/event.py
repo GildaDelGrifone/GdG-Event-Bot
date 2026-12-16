@@ -1,7 +1,9 @@
 """Public event post, Instagram story and seat texts."""
 import html
 
+from utils.event_kinds import is_reminder
 from utils.rich_text import sanitize_rich_text, to_plain
+from utils.templates.reminder import format_reminder_discussion_message, format_reminder_post
 
 
 DISCUSSION_BOOKING_TEXT = "👇 Gestisci qui la tua prenotazione!"
@@ -9,6 +11,8 @@ DISCUSSION_BOOKING_TEXT = "👇 Gestisci qui la tua prenotazione!"
 
 def format_discussion_booking_message(event):
     """Text of the booking reply under the channel post in the discussion group (adds the Eventbrite link when live)."""
+    if is_reminder(event):
+        return format_reminder_discussion_message(event)
     if event and event.get('eventbrite_url') and event.get('eventbrite_status') == 'live':
         return f'{DISCUSSION_BOOKING_TEXT}\n🎟️ Prenota anche su Eventbrite: <a href="{html.escape(event["eventbrite_url"], quote=True)}">link</a>'
     return DISCUSSION_BOOKING_TEXT
@@ -38,6 +42,8 @@ def format_event_seats(event_data):
 
 
 def format_public_event_message(event_data):
+    if is_reminder(event_data):
+        return format_reminder_post(event_data)
     status = event_data.get('status', 'pending')
     raw_title = event_data.get('title', 'Evento')
     escaped_title = html.escape(raw_title)

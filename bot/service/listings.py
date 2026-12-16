@@ -2,7 +2,9 @@
 import html
 
 from core import config
+from utils.event_kinds import is_reminder, reminder_signups_open
 from utils.templates.event import format_event_seats
+from utils.templates.reminder import format_interest_subscribers_link
 from utils.templates.public import format_event_mine_entry, format_event_mine_prefix, format_event_next_subscribers_link
 from bot.common.messages import private_chat_link
 from bot.keyboards import get_event_mine_keyboard
@@ -12,6 +14,8 @@ MY_BOOKINGS_SINGLE_MESSAGE_LIMIT = 3800
 
 
 def event_links(ev, bot_username):
+    """Admin / discussion / channel links of a listed event, then its subscribers link: '👥 Iscritti (seats)', or for a
+    reminder '🙋 Interessati (N)' while its sign-ups are open (none when closed)."""
     links = []
     if ev.get('admin_message_id'):
         links.append(private_chat_link(config.ADMIN_CHAT_ID, ev['admin_message_id'], "Admin", "Admin msg"))
@@ -24,7 +28,11 @@ def event_links(ev, bot_username):
     if ev.get('message_link'):
         links.append(f'<a href="{ev["message_link"]}">Canale Eventi</a>')
 
-    links.append(format_event_next_subscribers_link(format_event_seats(ev), bot_username, ev['id']))
+    if is_reminder(ev):
+        if reminder_signups_open(ev):
+            links.append(format_interest_subscribers_link(ev, bot_username))
+    else:
+        links.append(format_event_next_subscribers_link(format_event_seats(ev), bot_username, ev['id']))
     return links
 
 

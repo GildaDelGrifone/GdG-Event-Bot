@@ -51,6 +51,19 @@ class TestStartEnd(unittest.TestCase):
             start, end = event_start_end(event(duration_minutes=90), now=NOW)
         self.assertEqual((end - start).total_seconds(), 90 * 60)
 
+    def test_a_multi_day_reminder_ends_on_its_last_day(self):
+        reminder = event(kind="reminder", date="Sabato 12-12-2026 10:00", normalized_date="12-12-2026",
+                         end_date="Lunedì 14-12-2026 18:00", normalized_end_date="14-12-2026")
+        with eventbrite_credentials():
+            start, end = event_start_end(reminder, now=NOW)
+        self.assertEqual(start, datetime(2026, 12, 12, 9, 0, tzinfo=timezone.utc))
+        self.assertEqual(end, datetime(2026, 12, 14, 17, 0, tzinfo=timezone.utc))
+
+    def test_an_end_date_on_a_play_event_is_ignored(self):
+        with eventbrite_credentials(EVENTBRITE_EVENT_DURATION_HOURS=4):
+            start, end = event_start_end(event(normalized_end_date="08-11-2026"), now=NOW)
+        self.assertEqual((end - start).total_seconds(), 4 * 3600)
+
     def test_past_and_missing_dates_raise(self):
         with eventbrite_credentials():
             with self.assertRaisesRegex(ValueError, "data nel passato"):

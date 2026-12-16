@@ -9,8 +9,9 @@ from telegram import ForceReply
 from telegram.error import TelegramError
 
 from core.db import get_event
+from utils.event_kinds import is_reminder
 from utils.templates.common import POPUP_EVENT_NOT_FOUND
-from utils.templates.edit import EDIT_MENU_FIELDS, format_edit_prompt
+from utils.templates.edit import EDIT_MENU_FIELDS, REMINDER_EDIT_MENU_FIELDS, format_edit_prompt
 from bot.common.auth import describe_user
 from bot.common.messages import is_not_modified_error
 from bot.keyboards import admin_card_keyboard, get_edit_menu_keyboard
@@ -20,6 +21,12 @@ from bot.state import remember_edit_prompt
 logger = logging.getLogger(__name__)
 
 _FIELDS_BY_KEY = {key: (label, cmd, hint) for key, label, cmd, hint in EDIT_MENU_FIELDS}
+_REMINDER_FIELDS_BY_KEY = {key: (label, cmd, hint) for key, label, cmd, hint in REMINDER_EDIT_MENU_FIELDS}
+
+
+def _menu_fields(event):
+    """The ✏️ Modifica fields of the event's kind: reminders have their own short list."""
+    return _REMINDER_FIELDS_BY_KEY if is_reminder(event) else _FIELDS_BY_KEY
 
 
 async def _event_or_popup(query, event_id):
@@ -57,9 +64,9 @@ async def handle_edit_field(query, context, payload):
     """Puts the card's normal buttons back and asks for the new value with a ForceReply prompt under the card."""
     event_id_str, _, key = payload.partition("_")
     event = await _event_or_popup(query, int(event_id_str))
-    if not event or key not in _FIELDS_BY_KEY:
+    if not event or key not in _menu_fields(event):
         return
-    label, cmd, hint = _FIELDS_BY_KEY[key]
+    label, cmd, hint = _menu_fields(event)[key]
     await query.answer()
     await _set_card_keyboard(query, admin_card_keyboard(event))
     logger.info(f"{describe_user(query.from_user)} opened the edit prompt for '{key}' of event #{event['id']}.")
@@ -97,4 +104,17 @@ async def handle_edit_admin_only(query, context, payload):
         await query.answer(text)
 
     await apply_edit(context, event_id, "/event_edit_booking", "", reply, query.from_user,
+                     target_msg=query.message, card_keyboard=get_edit_menu_keyboard)
+
+
+async def handle_edit_interest(query, context, payload):
+    """🙋 Adesioni (reminders only): opens/closes 🙋 Ci sarò / 🤔 Forse at once; the card stays on the edit menu."""
+    event_id = int(payload)
+    if not await _event_or_popup(query, event_id):
+        return
+
+    async def reply(text, parse_mode=None):
+        await query.answer(text)
+
+    await apply_edit(context, event_id, "/reminder_edit_interest", "", reply, query.from_user,
                      target_msg=query.message, card_keyboard=get_edit_menu_keyboard)

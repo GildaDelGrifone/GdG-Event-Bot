@@ -24,6 +24,23 @@ class TestSchemaMigrations(unittest.TestCase):
             cols = [c[1] for c in conn.execute("PRAGMA table_info(events)").fetchall()]
             self.assertIn("is_roleplay", cols)
 
+    def test_init_db_adds_the_reminder_columns_with_play_events_as_default(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        legacy_db_path = os.path.join(temp_dir.name, "legacy_events.db")
+        with sqlite3.connect(legacy_db_path) as conn:
+            conn.execute("CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, date TEXT)")
+            conn.execute("INSERT INTO events (title) VALUES ('Vecchio evento')")
+            conn.commit()
+
+        with patched_config(DB_PATH=legacy_db_path):
+            db.init_db()
+        with sqlite3.connect(legacy_db_path) as conn:
+            row = conn.execute("SELECT kind, end_date, normalized_end_date, reminder_signups FROM events").fetchone()
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual(row, ("event", None, None, 0))
+        self.assertIn("reminder_maybes", tables)
+
 
 class TestScheduledEventsSchema(unittest.TestCase):
     def test_init_db_adds_advance_days_to_an_old_scheduled_events_table(self):

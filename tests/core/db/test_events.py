@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 
 import core.db as db
 from core.db.connection import execute
-from tests.support.db import TempDBMixin, create_event
+from tests.support.db import TempDBMixin, create_event, create_reminder
 
 
 class TestDeleteEvent(TempDBMixin, unittest.TestCase):
@@ -196,6 +196,22 @@ class TestRichTextFields(TempDBMixin, unittest.TestCase):
         db.update_event_field(event_id, "title", "A & B")
         event = db.get_event(event_id)
         self.assertEqual((event["description"], event["title"]), ("A &amp; B", "A & B"))
+
+
+class TestUpcomingMultiDayReminders(TempDBMixin, unittest.TestCase):
+    NOW = datetime(2026, 12, 13, 12, 0)
+
+    def test_a_running_multi_day_reminder_stays_listed_until_its_last_day(self):
+        running = create_reminder(status="approved", title="Weekend", date="Sabato 12-12-2026",
+                                  normalized_date="12-12-2026", end_date="Lunedì 14-12-2026",
+                                  normalized_end_date="14-12-2026")
+        create_reminder(status="approved", title="Ieri", date="Sabato 12-12-2026", normalized_date="12-12-2026")
+        create_event(status="approved", title="Tavolo di ieri", normalized_date="12-12-2026")
+
+        self.assertEqual([ev["id"] for ev in db.get_upcoming_events(now=self.NOW)], [running])
+        self.assertEqual([ev["id"] for ev in db.get_upcoming_events(include_today=False, now=self.NOW)], [running])
+        last_day = datetime(2026, 12, 14, 12, 0)
+        self.assertEqual(db.get_upcoming_events(include_today=False, now=last_day), [])
 
 
 if __name__ == "__main__":

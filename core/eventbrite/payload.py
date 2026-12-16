@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from core import config
 from utils.date_utils import extract_event_datetime
+from utils.event_kinds import event_end_datetime
 from utils.rich_text import sanitize_rich_text, to_plain
 from utils.templates.common import ASSOCIATION_ADDRESS
 
@@ -28,10 +29,11 @@ def event_start_end(event, now=None):
     start = local_start.replace(tzinfo=ZoneInfo(config.EVENTBRITE_TIMEZONE)).astimezone(timezone.utc)
     if start <= (now or datetime.now(timezone.utc)):
         raise ValueError("data nel passato")
-    # The event's own length (e.g. a timed convention slot), else the configured default
+    # The event's own length (e.g. a timed convention slot), else the last day of a multi-day reminder, else the default
     if event.get("duration_minutes"):
         return start, start + timedelta(minutes=int(event["duration_minutes"]))
-    return start, start + timedelta(hours=config.EVENTBRITE_EVENT_DURATION_HOURS)
+    local_end = event_end_datetime(event, local_start, config.EVENTBRITE_EVENT_DURATION_HOURS)
+    return start, local_end.replace(tzinfo=ZoneInfo(config.EVENTBRITE_TIMEZONE)).astimezone(timezone.utc)
 
 
 def _truncate(text, limit):

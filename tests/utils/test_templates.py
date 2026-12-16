@@ -12,6 +12,8 @@ from utils.templates.event import (
     format_discussion_booking_message, format_event_seats, format_instagram_story, format_public_event_message,
 )
 from utils.templates.recap import format_contacts, recap_generate_text, recap_links_text
+from utils.templates.reminder import format_reminder_dates
+from tests.support.db import reminder_event
 from utils.templates.public import (
     format_event_mine_entry, format_event_mine_prefix, format_open_seats_count, format_open_seats_day_header,
     format_open_seats_entry, format_open_seats_posted,
@@ -306,7 +308,7 @@ class TestEventMineTemplates(unittest.TestCase):
 class TestMessageCatalogue(unittest.TestCase):
     def test_public_text_constants_are_non_empty_strings(self):
         for name in dir(templates):
-            if name.isupper() and not name.startswith("_") and name not in ("CAPTION_LIMIT", "ADMIN_COMMAND_DESCRIPTIONS", "DEFAULT_COMMAND_DESCRIPTIONS", "EDIT_MENU_FIELDS", "NOTICE_CANCELLED", "NOTICE_REACTIVATED"):
+            if name.isupper() and not name.startswith("_") and name not in ("CAPTION_LIMIT", "ADMIN_COMMAND_DESCRIPTIONS", "DEFAULT_COMMAND_DESCRIPTIONS", "EDIT_MENU_FIELDS", "REMINDER_EDIT_MENU_FIELDS", "NOTICE_CANCELLED", "NOTICE_REACTIVATED"):
                 with self.subTest(name=name):
                     value = getattr(templates, name)
                     self.assertIsInstance(value, str)
@@ -367,6 +369,58 @@ class TestHiddenLinksInEventTexts(unittest.TestCase):
         self.assertIn("• Iscrizioni: modulo\n", text)
         self.assertIn("Tom & Jerry <3", text)
         self.assertNotIn("<a", text)
+
+
+class TestReminderTemplates(unittest.TestCase):
+    WEEKEND = dict(date="Sabato 12-12-2026", normalized_date="12-12-2026", end_date="Lunedì 14-12-2026",
+                   normalized_end_date="14-12-2026")
+
+    def test_post_has_the_header_the_dates_and_the_free_text_with_its_links(self):
+        text = format_public_event_message({**reminder_event(), "status": "approved"})
+        self.assertTrue(text.startswith("📌 <b>Promemoria: Natale in Gilda!</b>\n🗓️ Venerdì 25-12-2026 20:45\n"))
+        self.assertIn('<a href="https://t.me/+abc">Natale in Gilda</a>', text)
+        for field in ("Sistema", "Posti", "Host", "Master", "Dettagli"):
+            self.assertNotIn(field, text)
+
+    def test_counts_only_while_signups_are_open(self):
+        closed = format_public_event_message({**reminder_event(), "status": "approved", "booked_seats": 3})
+        self.assertNotIn("Interessati", closed)
+        opened = format_public_event_message({**reminder_event(reminder_signups=1), "status": "approved",
+                                              "booked_seats": 3, "maybe_count": 2})
+        self.assertIn("🙋 Interessati: 3 · 🤔 Forse: 2", opened)
+
+    def test_participants_list_of_a_reminder_has_the_forse_section(self):
+        event = {**reminder_event(reminder_signups=1), "id": 1, "status": "approved", "booked_seats": 1, "maybe_count": 1}
+        text = format_event_participants_message(event, [{"username": "anna", "seats_booked": 1}], [],
+                                                 [{"username": "bruno", "user_id": 2}])
+        self.assertIn("🙋 Interessati: 1 · 🤔 Forse: 1", text)
+        self.assertNotIn("Posti occupati", text)
+        self.assertIn("<b>🤔 Forse (1):</b>\n1. @bruno", text)
+
+    def test_cancelled_and_multi_day_posts(self):
+        text = format_public_event_message({**reminder_event(**self.WEEKEND), "status": "cancelled"})
+        self.assertIn("❌ [ANNULLATO] Promemoria: Natale in Gilda!", text)
+        self.assertIn("🗓️ Dal Sabato 12-12-2026 al Lunedì 14-12-2026", text)
+        self.assertEqual(format_reminder_dates(reminder_event(**self.WEEKEND)),
+                         "dal Sabato 12-12-2026 al Lunedì 14-12-2026")
+
+    def test_discussion_reply_has_no_booking_text_and_the_eventbrite_link_when_live(self):
+        reminder = reminder_event(eventbrite_url="https://eb/x", eventbrite_status="live")
+        text = format_discussion_booking_message(reminder)
+        self.assertIn("📌 Promemoria: <b>Natale in Gilda!</b>", text)
+        self.assertIn('Iscriviti su Eventbrite: <a href="https://eb/x">link</a>', text)
+        self.assertNotIn("prenotazione", text)
+        self.assertNotIn("Eventbrite", format_discussion_booking_message(reminder_event()))
+
+    def test_recap_lists_reminders_after_the_tables_in_italics(self):
+        table = {"title": "Catan", "system": "Board Game", "max_seats": 4, "booked_seats": 1, "status": "approved",
+                 "message_link": "https://t.me/c/1"}
+        reminder = {**reminder_event(), "status": "approved", "message_link": "https://t.me/c/2"}
+        text = recap_generate_text("Venerdì", "25-12-2026", [reminder, table])
+        self.assertLess(text.index("Catan"), text.index("📌 <i>Promemoria: Natale in Gilda!</i>"))
+        links = recap_links_text([reminder, table])
+        self.assertLess(links.index("Catan"), links.index("📌 <i>"))
+        self.assertIn('<i><a href="https://t.me/c/2"><b>Natale in Gilda!</b></a></i>', links)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,9 @@
 import html
 
 from core import config
+from utils.event_kinds import is_reminder
 from utils.templates.common import CAPTION_LIMIT, format_event_title_link
+from utils.templates.reminder import format_recap_reminder_line, format_recap_reminder_link
 
 
 def format_contacts(handles):
@@ -19,7 +21,8 @@ def recap_generate_text(day_str, date_str, events):
     )
     
     body = ""
-    for ev in events:
+    tables = [ev for ev in events if not is_reminder(ev)]
+    for ev in tables:
         sys_val = ev.get('system')
         sys_str = f" ({html.escape(sys_val)})" if sys_val else ""
         
@@ -46,7 +49,9 @@ def recap_generate_text(day_str, date_str, events):
             body += f"- ❌ <b>{title}</b>{sys_str} : {seats_display} [ANNULLATO]\n\n"
         else:
             body += f"- <b>{title}</b>{sys_str} : {seats_display}\n\n"
-        
+    # Reminders (a party, an opening...) after the tables, in italics and without seats
+    body += "".join(format_recap_reminder_line(ev) for ev in events if is_reminder(ev))
+
     contacts = format_contacts(config.RECAP_CONTACTS)
     footer = (
         "Tutto pieno? Vieni lo stesso! Abbiamo oltre 400 giochi a disposizione. "
@@ -73,14 +78,16 @@ def recap_generate_text(day_str, date_str, events):
 def recap_links_text(events):
     if not events:
         return ""
+    active = [ev for ev in events if ev.get('status') != 'cancelled']
     text = "🔗 <b>Link agli eventi per prenotarsi:</b>\n\n"
-    for ev in events:
-        if ev.get('status') == 'cancelled':
+    for ev in active:
+        if is_reminder(ev):
             continue
-        title_display = format_event_title_link(ev)
         sys_val = ev.get('system')
         sys_str = f" ({html.escape(sys_val)})" if sys_val else ""
-        text += f"- {title_display}{sys_str}\n"
+        text += f"- {format_event_title_link(ev)}{sys_str}\n"
+    # Reminders after the tables, in italics
+    text += "".join(format_recap_reminder_link(format_event_title_link(ev)) for ev in active if is_reminder(ev))
     return text
 
 

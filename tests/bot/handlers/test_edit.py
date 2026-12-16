@@ -492,6 +492,46 @@ class TestEventEditDate(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(db.get_event(ev_id)["normalized_date"], datetime.now().strftime("%d-%m-%Y"))
 
 
+class TestEventEditDateAnnouncement(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    """Moving an approved event tells its subscribers (bot.service.notices.send_date_change_notice)."""
+
+    def setUp(self):
+        super().setUp()
+        self.event_id = create_event(
+            status="approved", telegram_message_id=5001, title="Tavolo GdR", date="Venerdì 04-09-2026 21:00",
+            normalized_date="04-09-2026", seats="4/4", max_seats=4, booked_seats=0,
+        )
+
+    async def _edit(self, text):
+        update = admin_update(text, reply_to=admin_card(self.event_id))
+        with as_admin_chat(), patch("bot.service.edits.update_event_messages", AsyncMock()), \
+                patch("bot.service.edits.send_date_change_notice", AsyncMock()) as notice:
+            await event_edit_command(update, make_context())
+        return notice
+
+    async def test_date_change_on_approved_event_is_announced(self):
+        notice = await self._edit("/event_edit_date 05-09-2026 21:00")
+        notice.assert_awaited_once()
+        _, old_event, event = notice.call_args.args
+        self.assertEqual(old_event["date"], "Venerdì 04-09-2026 21:00")
+        self.assertEqual(event["date"], "Sabato 05-09-2026 21:00")
+
+    async def test_time_only_change_is_announced(self):
+        self.assertEqual((await self._edit("/event_edit_date 04-09-2026 20:00")).await_count, 1)
+
+    async def test_unchanged_date_is_not_announced(self):
+        (await self._edit("/event_edit_date 04-09-2026 21:00")).assert_not_awaited()
+
+    async def test_pending_or_cancelled_event_is_not_announced(self):
+        for status in ("pending", "cancelled"):
+            with self.subTest(status=status):
+                db.update_event_status(self.event_id, status)
+                (await self._edit("/event_edit_date 07-09-2026 21:00")).assert_not_awaited()
+
+    async def test_other_fields_are_not_announced(self):
+        (await self._edit("/event_edit_title Nuovo titolo")).assert_not_awaited()
+
+
 class TestEventbriteEdits(OldEventMixin, unittest.IsolatedAsyncioTestCase):
     async def _edit(self, text):
         update = admin_update(text, reply_to=admin_card(self.event_id))

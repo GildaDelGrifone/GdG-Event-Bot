@@ -13,10 +13,12 @@ from telegram.error import TelegramError
 from core import config
 from core.db import get_pending_events_for_recap, get_upcoming_events
 from utils.date_utils import DAYS_IT, event_date_tuple
+from utils.event_kinds import is_reminder
 from utils.templates.common import format_event_title_link
 from utils.templates.public import (
     OPEN_SEATS_ADMIN_ONLY, OPEN_SEATS_TITLE, format_open_seats_count, format_open_seats_day_header, format_open_seats_entry,
 )
+from utils.templates.reminder import OPEN_SEATS_REMINDERS_HEADER, format_open_seats_reminder_entry
 from bot.common.messages import with_html_fallback
 from bot.state import runtime_state
 
@@ -32,7 +34,10 @@ def has_free_seats(event):
 
 
 def open_seat_events(now=None):
-    """Approved events dated tomorrow or later, posted on the channel, with free seats (or no limit), by date."""
+    """Approved events dated tomorrow or later, posted on the channel, with free seats (or no limit), by date.
+
+    Reminders are included (they never fill up), also while a multi-day one is running: the list shows them in their
+    own section (build_open_seats_messages)."""
     return [
         ev for ev in get_upcoming_events(include_today=False, now=now)
         if ev.get('status') == 'approved' and ev.get('message_link') and event_date_tuple(ev) and has_free_seats(ev)
@@ -52,17 +57,29 @@ def _day_block(day, events):
     return "\n".join(lines)
 
 
+def _reminders_block(reminders):
+    lines = [OPEN_SEATS_REMINDERS_HEADER]
+    lines += [format_open_seats_reminder_entry(format_event_title_link(ev), ev) for ev in reminders]
+    return "\n".join(lines)
+
+
 def build_open_seats_messages(events):
-    """The reminder texts for `events` (sorted by date): one header, then one block per day; split between days when too long."""
+    """The list texts for `events` (sorted by date): one header, then one block per day, then the reminders in their
+    own section; split between blocks when too long."""
+    tables = [ev for ev in events if not is_reminder(ev)]
+    reminders = [ev for ev in events if is_reminder(ev)]
+    blocks = [_day_block(day, list(day_events)) for day, day_events in groupby(tables, key=event_date_tuple)]
+    if reminders:
+        blocks.append(_reminders_block(reminders))
+
     messages, current = [], OPEN_SEATS_TITLE
-    for day, day_events in groupby(events, key=event_date_tuple):
-        block = _day_block(day, list(day_events))
+    for block in blocks:
         if current and len(current) + len(block) + 2 > MESSAGE_LIMIT:
             messages.append(current)
             current = block
         else:
             current = f"{current}\n\n{block}" if current else block
-    if events:
+    if blocks:
         messages.append(current)
     return messages
 

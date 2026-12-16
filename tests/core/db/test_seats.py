@@ -1,7 +1,8 @@
 import unittest
 
 import core.db as db
-from tests.support.db import TempDBMixin, create_subscribed_event
+from core.db.seats import REMINDER_NO_BOOKINGS
+from tests.support.db import TempDBMixin, create_reminder, create_subscribed_event
 
 
 class TestSeatBookkeeping(TempDBMixin, unittest.TestCase):
@@ -186,6 +187,27 @@ class TestAdminOnlyBooking(TempDBMixin, unittest.TestCase):
     def test_no_waitlist(self):
         db.admin_add_subscriber(self.event_id, "@anna", seats=2)
         self.assertEqual(db.join_waitlist(self.event_id, 5, username="carla"), (None, False))
+
+
+class TestReminderSeats(TempDBMixin, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.reminder_id = create_reminder(status="approved")
+
+    def test_telegram_bookings_are_refused(self):
+        self.assertEqual(db.book_seat(self.reminder_id, 1, "anna"), (False, REMINDER_NO_BOOKINGS))
+        self.assertEqual(db.admin_add_subscriber(self.reminder_id, "anna"), (False, REMINDER_NO_BOOKINGS))
+        self.assertEqual(db.join_waitlist(self.reminder_id, 1, "anna")[0], None)
+        self.assertEqual(db.get_reservations_for_event(self.reminder_id), [])
+
+    def test_admins_can_add_people_only_while_signups_are_open(self):
+        db.update_event_field(self.reminder_id, "reminder_signups", 1)
+        self.assertTrue(db.admin_add_subscriber(self.reminder_id, "anna")[0])
+        self.assertEqual(db.book_seat(self.reminder_id, 2, "bruno"), (False, REMINDER_NO_BOOKINGS))
+
+    def test_eventbrite_rsvps_are_recorded(self):
+        db.apply_eventbrite_order(self.reminder_id, "o1", "Mario R.", 2)
+        self.assertEqual(db.get_event(self.reminder_id)["booked_seats"], 2)
 
 
 if __name__ == "__main__":

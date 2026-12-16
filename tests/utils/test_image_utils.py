@@ -2,9 +2,11 @@ import io
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
+from tests.support.db import reminder_event
 from tests.support.images import image_bytes, image_file, make_image
 from utils.image_utils import (
     MAX_PHOTO_DIMENSION_SUM,
@@ -17,6 +19,14 @@ from utils.image_utils import (
     compress_image_to_bytes,
     create_collage,
     create_collage_from_bytes,
+    STORY_HEIGHT,
+    STORY_IMAGE_BANDS,
+    STORY_MARGIN,
+    _fit_story_layout,
+    _measure,
+    _story_font,
+    _story_text,
+    _wrap_to_width,
     create_story_image,
     move_image_locally,
     pad_to_aspect,
@@ -228,6 +238,118 @@ class TestStoryImageName(TempDirMixin, unittest.TestCase):
     def test_name_without_an_id(self):
         path = create_story_image(dict(self.EVENT), None, self.temp_dir)
         self.assertRegex(os.path.basename(path), r"^story_[0-9a-f-]{36}\.jpg$")
+
+
+# Event #354: long Dettagli (one line was a URL) and a portrait image left no room for the description
+LONG_STORY_CONTENT = {
+    "title": "The Five Stages of Christmas",
+    "details": [("🗓️ Data:", "Venerdì 25-12-2026 20:45"), ("🎲 Sistema:", "Chamber larp"), ("🪑 Posti:", "10")],
+    "extra": _story_text(
+        "• Formato: chamber larp, nessuna preparazione richiesta\n• Partecipazione gratuita\n"
+        "• Prenotazione solo su Eventbrite: https://www.eventbrite.it/e/the-five-stages-of-christmas-tickets-2006555809441\n"
+        "• Dress code: maglione natalizio iconico o abito da gala\n"
+        "• Cibo: se vuoi porta qualcosa da condividere e fai sapere al master eventuali allergeni"),
+    "desc": ("Un Larp a Torino la sera di Natale? Certo che sì! 🎄\nImmaginate la classica commedia romantica delle "
+             "feste: una cittadina americana, un gala di beneficenza, equivoci esilaranti, dichiarazioni d'amore sotto "
+             "la neve e l'inevitabile lieto fine. 🎬❤️\nIn 10 metteremo in scena cinque versioni dello stesso film "
+             "natalizio, ognuna con una coppia protagonista diversa. Di Anne Marchadier e Mo Holkar, nominato ai "
+             "Belgian Larp Awards 2024 e 2025! 🏆"),
+}
+PORTRAIT = (940, 1254)
+
+
+def _bottom(top, ops):
+    return max(top + y + round(font.size * 1.25) for _, y, _, font, _ in ops)
+
+
+def _drawn_text(ops):
+    return "\n".join(text for _, _, text, _, _ in ops)
+
+
+class TestStoryTextWrapping(unittest.TestCase):
+    FONT = _story_font(False, 40)
+
+    def test_no_line_is_wider_than_the_box(self):
+        text = "Immaginate la classica commedia romantica delle feste: una cittadina americana, un gala 🎬❤️ " * 4
+        lines = _wrap_to_width(text, self.FONT, 500)
+        self.assertGreater(len(lines), 4)
+        for line in lines:
+            self.assertLessEqual(_measure(line, self.FONT), 500)
+
+    def test_explicit_newlines_and_blank_lines_are_kept(self):
+        self.assertEqual(_wrap_to_width("Uno\n\nDue", self.FONT, 900), ["Uno", None, "Due"])
+
+    def test_a_word_wider_than_the_line_is_split(self):
+        url = "https://www.eventbrite.it/e/the-five-stages-of-christmas-tickets-2006555809441"
+        lines = _wrap_to_width(url, self.FONT, 300)
+        self.assertGreater(len(lines), 1)
+        self.assertEqual("".join(lines), url)
+        for line in lines:
+            self.assertLessEqual(_measure(line, self.FONT), 300)
+
+
+class TestStoryText(unittest.TestCase):
+    def test_urls_and_the_colon_before_them_are_dropped(self):
+        self.assertEqual(_story_text("• Biglietti: https://example.com/x?a=1&amp;b=2\n• Gratis"),
+                         "• Biglietti\n• Gratis")
+
+    def test_a_line_that_was_only_a_url_disappears(self):
+        self.assertEqual(_story_text("Prima\nhttps://example.com\nDopo"), "Prima\nDopo")
+
+    def test_links_keep_their_text(self):
+        self.assertEqual(_story_text('Vedi il <a href="https://example.com">topic</a>.'), "Vedi il topic.")
+
+
+class TestStoryLayout(unittest.TestCase):
+    def test_long_event_fits_with_its_description(self):
+        image_height, top, ops = _fit_story_layout(LONG_STORY_CONTENT, PORTRAIT)
+        self.assertLessEqual(_bottom(top, ops), STORY_HEIGHT - STORY_MARGIN)
+        drawn = _drawn_text(ops)
+        self.assertIn("Belgian Larp Awards", drawn)
+        self.assertIn("allergeni", drawn)
+        self.assertNotIn("http", drawn)
+        self.assertNotIn("…", drawn)
+        self.assertEqual(image_height, int(STORY_HEIGHT * STORY_IMAGE_BANDS[0]))
+
+    def test_huge_description_shrinks_the_image_then_is_cut(self):
+        content = {**LONG_STORY_CONTENT, "desc": "Una frase lunga per riempire la storia. " * 120}
+        image_height, top, ops = _fit_story_layout(content, PORTRAIT)
+        self.assertEqual(image_height, int(STORY_HEIGHT * STORY_IMAGE_BANDS[-1]))
+        self.assertLessEqual(_bottom(top, ops), STORY_HEIGHT - STORY_MARGIN)
+        self.assertTrue(ops[-1][2].endswith("…"))
+        drawn = _drawn_text(ops)
+        for text in ("The Five Stages of Christmas", "Chamber larp", "Dettagli", "allergeni"):
+            self.assertIn(text, drawn)
+
+    def test_labels_never_overlap_their_values(self):
+        _, _, ops = _fit_story_layout(LONG_STORY_CONTENT, PORTRAIT)
+        label = next(op for op in ops if op[2] == "🎲 Sistema:")
+        value = next(op for op in ops if op[2] == "Chamber larp")
+        self.assertLess(label[0] + _measure(label[2], label[3]), value[0])
+
+
+class TestStoryImage(TempDirMixin, unittest.TestCase):
+    def test_long_event_with_a_portrait_image(self):
+        source = image_file(self.temp_dir, "portrait.jpg", *PORTRAIT)
+        event = {"id": 354, "title": LONG_STORY_CONTENT["title"], "date": "Venerdì 25-12-2026 20:45",
+                 "system": "Chamber larp", "max_seats": 10, "normalized_date": "25-12-2026",
+                 "extra_info": "• Partecipazione gratuita\n• Eventbrite: https://example.com/e/1",
+                 "description": LONG_STORY_CONTENT["desc"]}
+        path = create_story_image(event, source, self.temp_dir)
+        with Image.open(path) as image:
+            self.assertEqual(image.size, (1080, STORY_HEIGHT))
+
+
+class TestReminderStory(TempDirMixin, unittest.TestCase):
+    def test_a_reminder_story_shows_only_its_dates(self):
+        reminder = reminder_event(date="Sabato 12-12-2026", normalized_date="12-12-2026", end_date="Lunedì 14-12-2026",
+                                  normalized_end_date="14-12-2026", id=7)
+        with patch("utils.image_utils._fit_story_layout", wraps=_fit_story_layout) as layout:
+            path = create_story_image(reminder, None, self.temp_dir)
+        self.assertTrue(os.path.isfile(path))
+        content = layout.call_args.args[0]
+        self.assertEqual(content["title"], "📌 Promemoria: Natale in Gilda!")
+        self.assertEqual(content["details"], [("🗓️ Quando:", "Dal Sabato 12-12-2026 al Lunedì 14-12-2026")])
 
 
 if __name__ == "__main__":

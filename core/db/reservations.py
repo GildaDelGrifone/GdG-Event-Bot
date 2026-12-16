@@ -3,6 +3,7 @@ from datetime import date
 from core.db.connection import db_safe, fetch_all, fetch_one
 from core.db.events import get_event
 from utils.date_utils import are_events_on_same_day, event_date_tuple
+from utils.event_kinds import is_reminder
 
 # Matches a reservation by stored username or, for users without one, by display name
 NAME_MATCH_SQL = (
@@ -74,9 +75,12 @@ def get_reservation_by_user(event_id, username=None, user_id=None):
 
 @db_safe(default=list)
 def get_user_conflicting_events(event_id, user_id=None, username=None):
-    """Other valid (not cancelled/discarded) events on the same day where the user holds seats."""
+    """Other valid (not cancelled/discarded) events on the same day where the user holds seats.
+
+    Reminders (a party, an opening) never conflict with anything: going to one and to a game table the same night is
+    normal, so they are neither checked nor listed."""
     target_event = get_event(event_id)
-    if not target_event:
+    if not target_event or is_reminder(target_event):
         return []
 
     name = clean_username(username)
@@ -97,6 +101,7 @@ def get_user_conflicting_events(event_id, user_id=None, username=None):
         JOIN reservations ON events.id = reservations.event_id
         WHERE events.id != ?
           AND events.status NOT IN ('cancelled', 'discarded')
+          AND COALESCE(events.kind, 'event') != 'reminder'
           AND reservations.seats_booked > 0
           AND ({' OR '.join(conditions)})
         ORDER BY events.id ASC

@@ -12,6 +12,7 @@ from core.eventbrite.media import short_reason
 from bot.common.messages import is_not_modified_error
 from bot.keyboards import get_approved_event_keyboard, get_cancelled_event_keyboard
 from bot.state import runtime_state
+from utils.event_kinds import is_reminder
 from utils.templates.eventbrite import format_eb_collection_warning, format_eb_link_removed
 from utils.templates.keyboards import BUTTON_EB_RECREATE, BUTTON_EB_RETRY_LOGO
 
@@ -100,7 +101,11 @@ def _is_full(event):
 
 
 def _collections_for(event):
-    """(collection to join, the other one) for the event's type; either may be None when not configured."""
+    """(collection to join, the other one) for the event's type; either may be None when not configured.
+
+    Reminders (utils.event_kinds) are not game tables: they join no collection."""
+    if is_reminder(event):
+        return None, None
     roleplay, boardgames = config.EVENTBRITE_COLLECTION_ROLEPLAY, config.EVENTBRITE_COLLECTION_BOARDGAMES
     return (roleplay, boardgames) if event.get('is_roleplay') else (boardgames, roleplay)
 

@@ -1,9 +1,12 @@
 import unittest
+from unittest.mock import patch
+
+from telegram.error import Forbidden
 
 import core.db as db
-from bot.service.notices import send_admin_action_notice
+from bot.service.notices import send_admin_action_notice, send_date_change_notice
 from tests.support.config import patched_config
-from tests.support.db import TempDBMixin, create_no_username_event, create_subscribed_event, create_unpublished_event
+from tests.support.db import TempDBMixin, create_event, create_no_username_event, create_reminder, create_subscribed_event, create_unpublished_event
 from tests.support.telegram import make_context, make_user
 
 
@@ -110,6 +113,118 @@ class TestSendAdminActionNotice(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         # 3. Discarded event
         await send_admin_action_notice(self.context, {**ev, "status": "discarded"}, **notice)
         self.send_message.assert_not_called()
+
+
+GROUP = -100123456
+
+
+@patch("bot.service.notices.SEND_INTERVAL", 0)
+class TestSendDateChangeNotice(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        self.context = make_context()
+        self.send_message = self.context.bot.send_message
+        config_patch = patched_config(DISCUSSION_GROUP_ID=str(GROUP))
+        config_patch.__enter__()
+        self.addCleanup(config_patch.__exit__, None, None, None)
+        self.event_id = create_event(
+            status="approved", telegram_message_id=5001, title="Tavolo Mosso", date="Venerdì 04-09-2026 21:00",
+            normalized_date="04-09-2026", system="D&D 5e", seats="5/5", max_seats=5, booked_seats=0,
+        )
+        db.update_event_field(self.event_id, "discussion_message_id", 777)
+        db.book_seat(self.event_id, 1, username="anna")
+        db.book_seat(self.event_id, 1, username="anna")
+        db.book_seat(self.event_id, 2, username="bruno")
+        db.admin_add_subscriber(self.event_id, "nouserid")  # added by an admin: tagged, no DM possible
+        self.old_event = db.get_event(self.event_id)
+        # Bruno already holds a seat on another event on 05-09-2026
+        self.other_id = create_event(status="approved", title="Altro Tavolo", date="Sabato 05-09-2026 21:00",
+                                     normalized_date="05-09-2026", system="Catan", seats="4/4", max_seats=4)
+        db.book_seat(self.other_id, 2, username="bruno")
+
+    def _move(self, date_str, norm_date):
+        db.update_event_field(self.event_id, "date", date_str)
+        db.update_event_field(self.event_id, "normalized_date", norm_date)
+        return db.get_event(self.event_id)
+
+    def _group(self):
+        return [c.kwargs for c in self.send_message.call_args_list if c.kwargs["chat_id"] == GROUP]
+
+    def _dms(self):
+        return {c.kwargs["chat_id"]: c.kwargs for c in self.send_message.call_args_list if c.kwargs["chat_id"] != GROUP}
+
+    async def test_day_change_notifies_group_dms_and_warns_conflicts(self):
+        event = self._move("Sabato 05-09-2026 21:00", "05-09-2026")
+        await send_date_change_notice(self.context, self.old_event, event)
+
+        notice, conflict = self._group()
+        self.assertIn("SPOSTATO", notice["text"])
+        self.assertIn("Sabato 05-09-2026 21:00", notice["text"])
+        self.assertIn("Venerdì 04-09-2026 21:00", notice["text"])
+        for tag in ("@anna", "@bruno", "@nouserid"):
+            self.assertIn(tag, notice["text"])
+        self.assertEqual(notice["reply_to_message_id"], 777)
+
+        self.assertIn("@bruno", conflict["text"])
+        self.assertNotIn("@anna", conflict["text"])
+        self.assertIn("Altro Tavolo", conflict["text"])
+        self.assertIn("spostato in un giorno", conflict["text"])
+        self.assertEqual(conflict["reply_to_message_id"], 777)
+
+        dms = self._dms()
+        self.assertEqual(set(dms), {1, 2})
+        self.assertIn("2 posti", dms[1]["text"])
+        self.assertIn("Sabato 05-09-2026 21:00", dms[1]["text"])
+        buttons = dms[2]["reply_markup"].inline_keyboard[0]
+        self.assertEqual(buttons[0].callback_data, f"dmunbook_{self.event_id}")
+        self.assertIn("20260905T210000", buttons[1].url)
+
+    async def test_time_only_change_skips_the_conflict_check(self):
+        event = self._move("Venerdì 04-09-2026 20:00", "04-09-2026")
+        with patch("bot.service.notices.get_user_conflicting_events") as conflicts:
+            await send_date_change_notice(self.context, self.old_event, event)
+        conflicts.assert_not_called()
+        self.assertEqual(len(self._group()), 1)
+        self.assertEqual(set(self._dms()), {1, 2})
+
+    async def test_unreachable_users_do_not_stop_the_others(self):
+        async def send(**kwargs):
+            if kwargs["chat_id"] == 1:
+                raise Forbidden("bot can't initiate conversation with a user")
+        self.send_message.side_effect = send
+        event = self._move("Sabato 05-09-2026 21:00", "05-09-2026")
+        await send_date_change_notice(self.context, self.old_event, event)
+        self.assertEqual(set(self._dms()), {1, 2})
+        self.assertEqual(len(self._group()), 2)
+
+    async def test_eventbrite_only_event_gets_dms_but_no_group_messages(self):
+        event = {**self._move("Sabato 05-09-2026 21:00", "05-09-2026"), "telegram_message_id": None}
+        await send_date_change_notice(self.context, self.old_event, event)
+        self.assertEqual(self._group(), [])
+        self.assertEqual(set(self._dms()), {1, 2})
+
+
+@patch("bot.service.notices.SEND_INTERVAL", 0)
+class TestReminderDateChange(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_ci_saro_and_forse_are_tagged_and_dmed_without_conflict_warnings(self):
+        rid = create_reminder(status="approved", reminder_signups=1, telegram_message_id=5001)
+        db.join_interest(rid, 1, "anna")
+        db.mark_maybe(rid, 2, "bruno")
+        other = create_event(status="approved", normalized_date="26-12-2026", max_seats=4, seats="4/4")
+        db.book_seat(other, 1, "anna")  # anna has a table on the new day: still no conflict warning
+        old = db.get_event(rid)
+        db.update_event_field(rid, "date", "Sabato 26-12-2026 20:45")
+        db.update_event_field(rid, "normalized_date", "26-12-2026")
+        context = make_context()
+        with patched_config(DISCUSSION_GROUP_ID=str(GROUP)):
+            await send_date_change_notice(context, old, db.get_event(rid))
+        calls = [c.kwargs for c in context.bot.send_message.call_args_list]
+        group = [c for c in calls if c["chat_id"] == GROUP]
+        dms = {c["chat_id"]: c["text"] for c in calls if c["chat_id"] != GROUP}
+        self.assertEqual(len(group), 1)
+        self.assertIn("@bruno", group[0]["text"])
+        self.assertIn("hai detto che ci sarai", dms[1])
+        self.assertIn("«forse»", dms[2])
 
 
 if __name__ == "__main__":

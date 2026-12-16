@@ -1,14 +1,14 @@
 """Day-of reminder DMs to the Telegram users booked to today's events (registered by main.post_init)."""
-import asyncio
 import logging
 from datetime import datetime
 
-from telegram.error import Forbidden, TelegramError
-
-from core.db import get_approved_events_for_date, get_reservations_for_event
+from core.db import get_approved_events_for_date
 from utils.templates.booking import format_event_reminder
 from utils.templates.common import format_event_title_link
+from utils.event_kinds import is_reminder
+from utils.templates.reminder import format_reminder_day_dm, format_reminder_dates
 from bot.keyboards import get_reminder_keyboard
+from bot.service.notices import dm_event_subscribers
 
 logger = logging.getLogger(__name__)
 
@@ -25,23 +25,17 @@ async def send_event_reminders(bot, today=None):
     day = (today or datetime.now()).strftime("%d-%m-%Y")
     sent = skipped = 0
     for event in get_approved_events_for_date(day):
-        event_link = format_event_title_link(event)
-        for reservation in get_reservations_for_event(event['id']):
-            user_id, seats = reservation.get('user_id'), int(reservation.get('seats_booked') or 0)
-            if reservation.get('source') == 'eventbrite' or not user_id or seats <= 0:
-                continue
-            try:
-                await bot.send_message(
-                    chat_id=user_id, text=format_event_reminder(event_link, event.get('date'), seats),
-                    reply_markup=get_reminder_keyboard(event), parse_mode="HTML", disable_web_page_preview=True,
-                )
-                sent += 1
-            except Forbidden:
-                skipped += 1
-            except TelegramError as e:
-                skipped += 1
-                logger.warning(f"Reminder: could not DM user {user_id} for event #{event['id']}: {e}")
-            await asyncio.sleep(SEND_INTERVAL)
+        event_link, date = format_event_title_link(event), event.get('date')
+        if is_reminder(event):  # only who answered 🙋 Ci sarò, not the 🤔 Forse
+            text_for = lambda res, link=event_link, ev=event: format_reminder_day_dm(link, format_reminder_dates(ev))
+        else:
+            text_for = lambda res, link=event_link, day=date: format_event_reminder(link, day, int(res['seats_booked']))
+        event_sent, event_skipped = await dm_event_subscribers(
+            bot, event, text_for, keyboard=get_reminder_keyboard(event), interval=SEND_INTERVAL, label="Reminder",
+            include_maybes=False,
+        )
+        sent += event_sent
+        skipped += event_skipped
     if sent or skipped:
         logger.info(f"Reminder: {sent} reminders sent for {day}, {skipped} users not reachable by DM.")
     return sent

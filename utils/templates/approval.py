@@ -152,7 +152,8 @@ def format_approved_without_telegram(event_id):
     return f"🔇 Evento #{event_id} approvato senza pubblicazione su Telegram."
 
 
-# /event_cancel, /event_cancel_eventbrite, /event_delete: same confirmation as the card buttons, sent as a reply
+# /event_cancel, /event_cancel_eventbrite, /event_delete: same confirmation as the card buttons, sent as a reply;
+# /event_discard acts at once, like [Discard]
 
 EVENT_CANCEL_USAGE = "❌ Rispondi al messaggio di un evento (quello con i pulsanti) oppure usa: /event_cancel <id>"
 
@@ -163,6 +164,9 @@ EVENT_CANCEL_EVENTBRITE_USAGE = (
 
 
 EVENT_DELETE_USAGE = "❌ Rispondi al messaggio di un evento (quello con i pulsanti) oppure usa: /event_delete <id>"
+
+
+EVENT_DISCARD_USAGE = "❌ Rispondi al messaggio di un evento (quello con i pulsanti) oppure usa: /event_discard <id>"
 
 
 CANCEL_ONLY_APPROVED = "❌ Si possono annullare solo gli eventi pubblicati."
@@ -188,6 +192,11 @@ def format_delete_prompt(event):
         f"🗑️ Eliminare per sempre l'evento {_event_label(event)}?\n"
         "Spariscono post nel canale, messaggio di prenotazione nel gruppo, immagini e prenotazioni. Non si può annullare."
     )
+
+
+def format_event_discarded(event, days):
+    """/event_discard: no confirmation, the event stays restorable for `days` days."""
+    return f"❌ Evento {_event_label(event)} scartato. Verrà eliminato definitivamente tra {days} giorni."
 
 
 def format_cancel_done(event_id):

@@ -94,6 +94,15 @@ EDIT_MENU_FIELDS = (
     ("desc", "Descrizione", "/event_edit_description", ""),
 )
 
+# ✏️ Modifica on a reminder (utils.event_kinds): no system, seats, host or extra info
+REMINDER_EDIT_MENU_FIELDS = (
+    ("title", "Titolo", "/event_edit_title", ""),
+    ("date", "Inizio", "/event_edit_date", "Formato DD-MM-YYYY o DD-MM-YYYY HH:MM."),
+    ("end", "Fine", "/reminder_edit_end_date",
+     "Ultimo giorno, formato DD-MM-YYYY o DD-MM-YYYY HH:MM; null per un promemoria di un giorno."),
+    ("desc", "Testo", "/event_edit_description", ""),
+)
+
 EDIT_PROMPT_MARKER = "✏️ Modifica evento #"
 
 

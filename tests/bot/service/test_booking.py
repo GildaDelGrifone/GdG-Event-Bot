@@ -10,6 +10,7 @@ from tests.support.db import (
     TempDBMixin,
     create_event,
     create_no_username_event,
+    create_reminder,
     create_subscribed_event,
 )
 from tests.support.telegram import callback_update, make_context, make_user
@@ -197,6 +198,20 @@ class TestSubscribersWithoutUsername(TempDBMixin, unittest.IsolatedAsyncioTestCa
 
             await handle_seat_unbooking(event_id, user, query, context)
             self.assertIsNone(db.get_reservation_by_user(event_id, user_id=8893283822))
+
+
+class TestRemindersUseTheirSignupFlow(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_book_and_unbook_on_a_reminder_delegate_silently(self):
+        rid = create_reminder(status="approved", reminder_signups=1)
+        user, context = make_user(user_id=5, username="eva"), make_context()
+        _, query = callback_update(f"book_{rid}")
+        with patch("bot.service.booking.handle_interest_join", AsyncMock()) as join, \
+             patch("bot.service.booking.handle_interest_leave", AsyncMock(return_value=True)) as leave:
+            await handle_seat_booking(rid, user, query, context)
+            self.assertTrue(await handle_seat_unbooking(rid, user, query, context, in_private=True))
+        join.assert_awaited_once_with(rid, user, query, context)
+        leave.assert_awaited_once_with(rid, user, query, context, in_private=True)
+        context.bot.send_message.assert_not_called()
 
 
 if __name__ == "__main__":

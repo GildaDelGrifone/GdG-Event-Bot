@@ -6,7 +6,7 @@ from telegram.error import Forbidden
 
 import core.db as db
 from bot.service.reminders import send_event_reminders
-from tests.support.db import TempDBMixin, create_event
+from tests.support.db import TempDBMixin, create_event, create_reminder
 from tests.support.telegram import make_bot
 
 TODAY = datetime(2026, 11, 7, 12, 0)
@@ -48,6 +48,21 @@ class TestEventReminders(TempDBMixin, unittest.IsolatedAsyncioTestCase):
                 raise Forbidden("bot can't initiate conversation with a user")
         bot.send_message.side_effect = send
         self.assertEqual(await send_event_reminders(bot, today=TODAY), 1)
+
+
+@patch("bot.service.reminders.SEND_INTERVAL", 0)
+class TestReminderDayDms(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    async def test_only_ci_saro_answers_get_the_day_of_dm(self):
+        rid = create_reminder(status="approved", reminder_signups=1, date="Sabato 07-11-2026 20:45",
+                              normalized_date="07-11-2026")
+        db.join_interest(rid, 1, "anna")
+        db.mark_maybe(rid, 2, "bruno")
+        bot = make_bot()
+        self.assertEqual(await send_event_reminders(bot, today=TODAY), 1)
+        kwargs = bot.send_message.call_args.kwargs
+        self.assertEqual(kwargs["chat_id"], 1)
+        self.assertIn("hai detto che ci sarai", kwargs["text"])
+        self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].text, "➖ Non vengo più")
 
 
 if __name__ == "__main__":

@@ -3,12 +3,14 @@ import logging
 from core import config
 from core.db import get_event, book_seat, join_waitlist, leave_waitlist, unbook_seat, get_user_conflicting_events
 from utils.templates.booking import (
-    POPUP_TABLE_FULL, POPUP_WAITLIST_LEFT, format_booking_notice, format_conflict_item, format_conflict_warning,
-    format_unbooking_notice, format_waitlist_already_popup, format_waitlist_joined_popup,
+    POPUP_TABLE_FULL, POPUP_WAITLIST_LEFT, format_booking_notice, format_unbooking_notice, format_waitlist_already_popup, format_waitlist_joined_popup,
 )
+from utils.event_kinds import is_reminder
 from utils.templates.common import format_event_title_link
 from utils.templates.eventbrite import EVENTBRITE_TAKEN
 from bot.common.messages import send_with_reply_fallback
+from bot.service.notices import format_conflict_warning_text
+from bot.service.reminder_interest import handle_interest_join, handle_interest_leave
 from bot.service.mentions import describe_telegram_user, format_user_mention, get_user_display_name_and_username
 from bot.service.eventbrite import reserve_on_eventbrite
 from bot.service.eventbrite_poll import poll_event_now
@@ -18,8 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def format_conflict_warning_message(user, conflicting_events):
-    items = [format_conflict_item(format_event_title_link(ev), ev.get('system')) for ev in conflicting_events]
-    return format_conflict_warning(format_user_mention(user), len(conflicting_events), items)
+    return format_conflict_warning_text(format_user_mention(user), conflicting_events)
 
 
 async def send_conflict_warning(context, event, user, conflicting_events, notify_chat, reply_to_message_id=None):
@@ -73,6 +74,8 @@ async def _warn_on_same_day_conflicts(context, event_id, event, user, notify_cha
 
 
 async def handle_seat_booking(event_id, user, query, context):
+    if is_reminder(get_event(event_id)):  # a stale ➕ Prenota on a reminder: its sign-ups have their own flow
+        return await handle_interest_join(event_id, user, query, context)
     clean_username, clean_fullname = get_user_display_name_and_username(user)
     success, msg = book_seat(event_id, user.id, username=clean_username, full_name=clean_fullname)
     if success and not await reserve_on_eventbrite(context, event_id):
@@ -122,6 +125,8 @@ async def handle_seat_unbooking(event_id, user, query, context, in_private=False
     From a private chat the clicked message is not the discussion reply, so it is never passed to
     update_event_messages as current_query, and the notice goes to the discussion group.
     """
+    if is_reminder(get_event(event_id)):  # ➖ from a DM, /event_mine or a stale button: silent withdrawal
+        return await handle_interest_leave(event_id, user, query, context, in_private=in_private)
     current_query = None if in_private else query
     success, msg = unbook_seat(event_id, user.id, username=getattr(user, 'username', None))
     if not success and leave_waitlist(event_id, user.id):

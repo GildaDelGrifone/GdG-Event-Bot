@@ -1,7 +1,9 @@
 import unittest
 
 import core.db as db
-from bot.handlers.event_status import event_cancel_command, event_cancel_eventbrite_command, event_delete_command
+from bot.handlers.event_status import (
+    event_cancel_command, event_cancel_eventbrite_command, event_delete_command, event_discard_command,
+)
 from tests.support.config import as_admin_chat
 from tests.support.db import TempDBMixin, create_event
 from tests.support.telegram import admin_card, admin_update, make_context, make_update
@@ -112,3 +114,75 @@ class TestEventDeleteCommand(EventStatusCommandCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEventDiscardCommand(EventStatusCommandCase):
+    async def test_discards_a_pending_event_at_once(self):
+        event_id = create_event(title="Avventura")
+        update = admin_update(f"/event_discard {event_id}")
+        await self.run_command(event_discard_command, update)
+        event = db.get_event(event_id)
+        self.assertEqual(event["status"], "discarded")
+        self.assertIsNotNone(event["discarded_at"])
+        reply = self.replies(update)[0]
+        self.assertIn(f"#{event_id} «Avventura» scartato", reply.args[0])
+        self.assertNotIn("reply_markup", reply.kwargs)
+
+    async def test_event_id_from_the_replied_card(self):
+        event_id = create_event()
+        update = admin_update("/event_discard", reply_to=admin_card(event_id))
+        await self.run_command(event_discard_command, update)
+        self.assertEqual(db.get_event(event_id)["status"], "discarded")
+
+    async def test_redraws_the_stored_card(self):
+        event_id = create_event(title="Avventura")
+        db.update_event_field(event_id, "admin_message_id", 777)
+        update = admin_update(f"/event_discard {event_id}")
+        await self.run_command(event_discard_command, update)
+        edit = self.context.bot.edit_message_caption.call_args
+        self.assertEqual(edit.kwargs["message_id"], 777)
+        self.assertIn("❌ SCARTATO", edit.kwargs["caption"])
+        buttons = [b.callback_data for row in edit.kwargs["reply_markup"].inline_keyboard for b in row]
+        self.assertEqual(buttons, [f"restore_event_{event_id}"])
+
+    async def test_deleted_card_still_discards(self):
+        event_id = create_event()
+        db.update_event_field(event_id, "admin_message_id", 777)
+        self.context.bot.edit_message_caption.side_effect = Exception("Message to edit not found")
+        update = admin_update(f"/event_discard {event_id}")
+        await self.run_command(event_discard_command, update)
+        self.assertEqual(db.get_event(event_id)["status"], "discarded")
+        self.assertIn("scartato", self.replies(update)[0].args[0])
+
+    async def test_no_stored_card_edits_nothing(self):
+        event_id = create_event()
+        update = admin_update(f"/event_discard {event_id}")
+        await self.run_command(event_discard_command, update)
+        self.context.bot.edit_message_caption.assert_not_called()
+        self.context.bot.edit_message_text.assert_not_called()
+
+    async def test_only_pending_events(self):
+        for status, expected in (("approved", "già pubblicato"), ("cancelled", "già stato annullato"),
+                                 ("discarded", "è stato scartato")):
+            event_id = create_event(status=status)
+            update = admin_update(f"/event_discard {event_id}")
+            await self.run_command(event_discard_command, update)
+            self.assertIn(expected, self.replies(update)[0].args[0])
+            self.assertEqual(db.get_event(event_id)["status"], status)
+        self.context.bot.edit_message_caption.assert_not_called()
+
+    async def test_usage_and_unknown_event(self):
+        update = admin_update("/event_discard")
+        await self.run_command(event_discard_command, update)
+        self.assertIn("/event_discard <id>", self.replies(update)[0].args[0])
+
+        update = admin_update("/event_discard 999")
+        await self.run_command(event_discard_command, update)
+        self.assertEqual(self.replies(update)[0].args[0], "❌ Evento #999 non trovato")
+
+    async def test_outside_the_admin_chat_is_ignored(self):
+        event_id = create_event()
+        update = make_update(text=f"/event_discard {event_id}", chat_id="-100999")
+        await self.run_command(event_discard_command, update)
+        update.message.reply_text.assert_not_called()
+        self.assertEqual(db.get_event(event_id)["status"], "pending")

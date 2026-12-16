@@ -1,16 +1,21 @@
 """Seat bookings: every change to reservations keeps events.booked_seats and events.seats in sync."""
 from core.db.connection import db_safe, transaction
 from core.db.reservations import NAME_MATCH_SQL, NOT_EVENTBRITE_SQL, clean_username, normalize_identity
+from utils.event_kinds import REMINDER_KIND
 
 EVENT_NOT_FOUND = "Evento non trovato."
 EVENT_CANCELLED = "Evento annullato."
 EVENTBRITE_RESERVATION = "Prenotazione Eventbrite: gestiscila dalla dashboard Eventbrite."
 ADMIN_ONLY_BOOKING = "Iscrizioni gestite dagli admin: trovi chi contattare nei Dettagli del post."
+REMINDER_NO_BOOKINGS = "Questo è un promemoria: non ha prenotazioni su Telegram."
 
 
 def _load_seat_state(cur, event_id, cancelled_message=EVENT_CANCELLED):
     """Returns (event_row, None) or (None, error_message); cancelled events are rejected unless cancelled_message is None."""
-    cur.execute('SELECT booked_seats, max_seats, status, admin_only_booking FROM events WHERE id = ?', (event_id,))
+    cur.execute(
+        'SELECT booked_seats, max_seats, status, admin_only_booking, kind, reminder_signups FROM events WHERE id = ?',
+        (event_id,),
+    )
     ev = cur.fetchone()
     if not ev:
         return None, EVENT_NOT_FOUND
@@ -22,6 +27,17 @@ def _load_seat_state(cur, event_id, cancelled_message=EVENT_CANCELLED):
 def is_admin_only(ev):
     """True for events where only admins add and remove people (paid bookings handled by an organiser)."""
     return bool(ev and ev['admin_only_booking'])
+
+
+def is_reminder_row(ev):
+    """True for reminders (utils.event_kinds): never booked with ➕ Prenota (their sign-ups go through core.db.interest);
+    Eventbrite RSVPs are still recorded."""
+    return bool(ev and ev['kind'] == REMINDER_KIND)
+
+
+def is_closed_reminder(ev):
+    """A reminder whose sign-ups are closed: nobody, admins included, can add people on Telegram."""
+    return is_reminder_row(ev) and not ev['reminder_signups']
 
 
 def _booked(ev):
@@ -57,6 +73,8 @@ def book_seat(event_id, user_id, username=None, full_name=None):
         ev, error = _load_seat_state(cur, event_id)
         if error:
             return False, error
+        if is_reminder_row(ev):
+            return False, REMINDER_NO_BOOKINGS
         if is_admin_only(ev):
             return False, ADMIN_ONLY_BOOKING
         booked, capacity = _booked(ev), _capacity(ev)
@@ -121,6 +139,8 @@ def admin_add_seat(event_id, reservation_id):
         ev, error = _load_seat_state(cur, event_id)
         if error:
             return False, error
+        if is_closed_reminder(ev):
+            return False, REMINDER_NO_BOOKINGS
         booked, capacity = _booked(ev), _capacity(ev)
         if capacity is not None and booked >= capacity:
             return False, "Capienza massima raggiunta!"
@@ -172,6 +192,8 @@ def admin_add_subscriber(event_id, username, seats=1, user_id=None, full_name=No
         ev, error = _load_seat_state(cur, event_id, cancelled_message="Evento annullato. Riattivalo prima di aggiungere iscritti.")
         if error:
             return False, error
+        if is_closed_reminder(ev):
+            return False, REMINDER_NO_BOOKINGS
         booked, capacity = _booked(ev), _capacity(ev)
         if capacity is not None and booked + seats > capacity:
             return False, f"Capienza superata! Posti disponibili: {max(0, capacity - booked)}/{capacity}."

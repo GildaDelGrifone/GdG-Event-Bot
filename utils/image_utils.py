@@ -1,17 +1,24 @@
 import os
+import re
 import shutil
 import uuid
 import io
 from PIL import Image, ImageFilter, ImageOps, ImageFont
 from pilmoji import Pilmoji
+from pilmoji import getsize as pilmoji_getsize
 import logging
 import tempfile
 import textwrap
 from datetime import datetime
+from functools import lru_cache
 from utils.rich_text import to_plain
 from core import config
 from core.config import FONTS_DIR, MAX_EVENTS_PER_ROW
+from utils.event_kinds import is_reminder
 from utils.templates.common import ASSOCIATION_ADDRESS
+from utils.templates.reminder import (
+    REMINDER_STORY_DATE_LABEL, format_recap_story_reminder_line, format_reminder_dates, reminder_story_title,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -377,151 +384,221 @@ def pad_to_aspect(path, ratio=2.0, min_size=(2160, 1080)):
     return handle.name
 
 
+STORY_WIDTH, STORY_HEIGHT = 1080, 1920
+STORY_MARGIN = 60
+# Font sizes at scale 1; every size shrinks together until the text fits under the image
+STORY_BASE_SIZES = {"title": 56, "label": 40, "value": 40, "extra": 36, "desc": 34}
+STORY_SCALES = tuple(round(1 - 0.05 * i, 2) for i in range(9))  # 1.0 ... 0.6
+# Share of the canvas height the event image may take, tried in order when the text does not fit
+STORY_IMAGE_BANDS = (0.55, 0.50, 0.45, 0.40)
+STORY_ELLIPSIS = "…"
+_STORY_URL_RE = re.compile(r"https?://\S+")
+
+
+def _story_text(value):
+    """Plain text for the story: links are not clickable in an image, so bare URLs are dropped."""
+    lines = []
+    for line in to_plain(value).split("\n"):
+        cleaned = _STORY_URL_RE.sub("", line).rstrip()
+        if cleaned != line.rstrip():
+            cleaned = cleaned.rstrip(" :-–—")  # "Biglietti: https://..." -> "Biglietti"
+            if not cleaned.strip(" •"):
+                continue  # the line was only a URL
+        lines.append(cleaned)
+    return "\n".join(lines).strip()
+
+
+@lru_cache(maxsize=8192)
+def _measure(text, font):
+    """Rendered width in pixels, emoji included (they are drawn as font.size wide squares).
+
+    Cached: pilmoji's emoji parsing is slow, and the layout measures the same words at every scale it tries."""
+    return pilmoji_getsize(text, font)[0]
+
+
+def _split_long_word(word, font, max_width):
+    """Chunks of a word wider than the line, each as long as fits (at least one character)."""
+    chunks = []
+    while word and _measure(word, font) > max_width:
+        cut = 1
+        while cut < len(word) and _measure(word[:cut + 1], font) <= max_width:
+            cut += 1
+        chunks.append(word[:cut])
+        word = word[cut:]
+    return chunks, word
+
+
+def _wrap_to_width(text, font, max_width):
+    """Wraps text by measured width, keeping explicit newlines; None marks a blank line.
+
+    A line's width is the sum of its words' widths plus the spaces, so each word is measured once."""
+    space = _measure(" ", font)
+    lines = []
+    for raw in (text or "").split("\n"):
+        raw = raw.strip()
+        if not raw:
+            lines.append(None)
+            continue
+        current, current_width = "", 0
+        for word in raw.split():
+            word_width = _measure(word, font)
+            if current and current_width + space + word_width <= max_width:
+                current, current_width = f"{current} {word}", current_width + space + word_width
+                continue
+            if current:
+                lines.append(current)
+            if word_width > max_width:
+                chunks, word = _split_long_word(word, font, max_width)
+                lines.extend(chunks)
+                word_width = _measure(word, font)
+            current, current_width = word, word_width
+        if current:
+            lines.append(current)
+    return lines
+
+
+@lru_cache(maxsize=64)
+def _story_font(bold, size):
+    name = "Roboto-Bold.ttf" if bold else "Roboto-Regular.ttf"
+    try:
+        return ImageFont.truetype(os.path.join(FONTS_DIR, name), size)
+    except Exception:
+        logger.warning("Could not load custom fonts, using default.")
+        return ImageFont.load_default(size)
+
+
+def _with_ellipsis(line, font, max_width):
+    while line and _measure(line + STORY_ELLIPSIS, font) > max_width:
+        line = line[:-1]
+    return line.rstrip(" ,;:.") + STORY_ELLIPSIS
+
+
+def _layout_story_text(content, scale, width, max_height=None):
+    """Draw operations (x, y, text, font, colour) relative to the text box, and the box height.
+
+    With max_height the description is cut at the last line that fits (ending in "…"); the rest is never cut."""
+    sizes = {key: max(12, round(base * scale)) for key, base in STORY_BASE_SIZES.items()}
+    fonts = {
+        "title": _story_font(True, sizes["title"]), "label": _story_font(True, sizes["label"]),
+        "value": _story_font(False, sizes["value"]), "extra": _story_font(False, sizes["extra"]),
+        "desc": _story_font(False, sizes["desc"]),
+    }
+    line_height = {key: round(size * 1.25) for key, size in sizes.items()}
+    gap = lambda px: round(px * scale)
+    ops, y = [], 0
+
+    def add_lines(lines, key, x, colour, limit=None):
+        nonlocal y
+        drawn = None  # index in ops of the last line drawn by this call
+        for line in lines:
+            if line is None:
+                y += sizes[key] // 2
+                continue
+            if limit is not None and y + line_height[key] > limit:
+                if drawn is not None:  # mark the cut on the last line that fits
+                    last = ops[drawn]
+                    ops[drawn] = (last[0], last[1], _with_ellipsis(last[2], fonts[key], width - x), last[3], last[4])
+                return True
+            drawn = len(ops)
+            ops.append((x, y, line, fonts[key], colour))
+            y += line_height[key]
+        return False
+
+    add_lines(_wrap_to_width(f"📣 {content['title']}", fonts["title"], width), "title", 0, (255, 255, 255))
+    y += gap(20)
+
+    details = [(label, value) for label, value in content["details"] if value and value != "N/A"]
+    if details:
+        label_col = max(_measure(label, fonts["label"]) for label, _ in details) + gap(20)
+        for label, value in details:
+            row_top = y
+            ops.append((0, y, label, fonts["label"], (200, 200, 200)))
+            add_lines(_wrap_to_width(str(value), fonts["value"], width - label_col), "value", label_col,
+                      (255, 255, 255))
+            y = max(y, row_top + line_height["label"]) + gap(10)
+        y += gap(10)
+
+    if content["extra"]:
+        ops.append((0, y, "🏷️ Dettagli:", fonts["label"], (200, 200, 200)))
+        y += line_height["label"]
+        add_lines(_wrap_to_width(content["extra"], fonts["extra"], width), "extra", 0, (240, 240, 240))
+        y += gap(20)
+
+    truncated = False
+    if content["desc"]:
+        truncated = add_lines(_wrap_to_width(f"📝 {content['desc']}", fonts["desc"], width), "desc", 0,
+                              (220, 220, 220), limit=max_height)
+    return ops, y, truncated
+
+
+def _fit_story_layout(content, image_size):
+    """Picks image band and text scale so that everything fits; cuts the description only as a last resort.
+
+    Returns (image_height, text_top, ops)."""
+    width = STORY_WIDTH - 2 * STORY_MARGIN
+    if image_size:
+        natural = int(image_size[1] * (STORY_WIDTH / image_size[0]))
+        image_heights = list(dict.fromkeys(min(natural, int(STORY_HEIGHT * band)) for band in STORY_IMAGE_BANDS))
+    else:
+        image_heights = [None]
+
+    for image_height in image_heights:
+        top = image_height + 50 if image_height else 100
+        available = STORY_HEIGHT - STORY_MARGIN - top
+        for scale in STORY_SCALES:
+            ops, height, _ = _layout_story_text(content, scale, width)
+            if height <= available:
+                return image_height, top, ops
+
+    image_height = image_heights[-1]
+    top = image_height + 50 if image_height else 100
+    available = STORY_HEIGHT - STORY_MARGIN - top
+    ops, height, _ = _layout_story_text(content, STORY_SCALES[-1], width, max_height=available)
+    if height > available:
+        logger.warning("Story text does not fit even with the description cut; the bottom will be clipped.")
+    return image_height, top, ops
+
+
 def create_story_image(event_data, original_image_path, output_dir):
     try:
-        # Instagram Story dimensions
-        STORY_WIDTH, STORY_HEIGHT = 1080, 1920
-        story_img = Image.new('RGB', (STORY_WIDTH, STORY_HEIGHT), color=(20, 20, 20)) # Dark background
-        
-        # Process and paste the original image at the top
-        if original_image_path and os.path.exists(original_image_path):
-            with Image.open(original_image_path) as im:
-                # Resize image to fit width, maintaining aspect ratio
-                new_height = int(im.height * (STORY_WIDTH / im.width))
-                im_resized = im.resize((STORY_WIDTH, new_height), Image.Resampling.LANCZOS)
-                
-                # If the image is insanely tall, crop it so it doesn't cover the whole screen
-                max_img_height = int(STORY_HEIGHT * 0.55)
-                if new_height > max_img_height:
-                    im_resized = ImageOps.fit(im, (STORY_WIDTH, max_img_height), Image.Resampling.LANCZOS)
-                    new_height = max_img_height
-                    
-                story_img.paste(im_resized, (0, 0))
-                y_text_start = new_height + 50
+        story_img = Image.new('RGB', (STORY_WIDTH, STORY_HEIGHT), color=(20, 20, 20))  # Dark background
+
+        # Host left out for privacy; a reminder shows only its dates (no system, no seats)
+        max_s = event_data.get('max_seats')
+        if is_reminder(event_data):
+            title = reminder_story_title(event_data)
+            details = [(REMINDER_STORY_DATE_LABEL, format_reminder_dates(event_data, capitalize=True))]
         else:
-            y_text_start = 100
-            
-        # Draw Text
-        with Pilmoji(story_img) as pilmoji:
-            try:
-                # Try to load downloaded Roboto fonts, fallback to default if missing
-                font_bold = ImageFont.truetype(os.path.join(FONTS_DIR, "Roboto-Bold.ttf"), 50)
-                font_regular = ImageFont.truetype(os.path.join(FONTS_DIR, "Roboto-Regular.ttf"), 40)
-            except Exception:
-                logger.warning("Could not load custom fonts, using default.")
-                font_bold = ImageFont.load_default()
-                font_regular = ImageFont.load_default()
-
-            margin = 60
-            y = y_text_start
-            
-            # Helper function to measure wrapped text height
-            def measure_wrapped_text_height(text, font_size, max_width_chars):
-                if not text: return 0
-                raw_lines = text.split('\n')
-                line_height = font_size + 10
-                total_h = 0
-                for r_line in raw_lines:
-                    r_line = r_line.strip()
-                    if not r_line:
-                        total_h += int(font_size * 0.5)
-                        continue
-                    lines = textwrap.wrap(r_line, width=max_width_chars)
-                    total_h += len(lines) * line_height
-                return total_h
-
-            # Helper function to draw wrapped text preserving explicit newlines
-            def draw_wrapped_text(text, font, max_width_chars, y_pos, x_pos, color=(255, 255, 255), max_y=None):
-                if not text: return y_pos
-                raw_lines = text.split('\n')
-                all_lines = []
-                for r_line in raw_lines:
-                    r_line = r_line.strip()
-                    if not r_line:
-                        all_lines.append(None)
-                    else:
-                        all_lines.extend(textwrap.wrap(r_line, width=max_width_chars))
-                
-                line_height = font.size + 10
-                for idx, line in enumerate(all_lines):
-                    if line is None:
-                        y_pos += int(font.size * 0.5)
-                        continue
-                    if max_y and (y_pos + line_height > max_y):
-                        break
-                    is_last_fit = max_y and (y_pos + line_height * 2 > max_y)
-                    has_more = (idx < len(all_lines) - 1)
-                    if is_last_fit and has_more:
-                        line_to_draw = line[:-3] + "..." if len(line) > 3 else line + "..."
-                        pilmoji.text((x_pos, y_pos), line_to_draw, font=font, fill=color)
-                        y_pos += line_height
-                        break
-                    else:
-                        pilmoji.text((x_pos, y_pos), line, font=font, fill=color)
-                        y_pos += line_height
-                return y_pos
-
-            # Draw Title
             title = event_data.get('title', 'Evento')
-            title_text = f"📣 {title}"
-            char_width_title = int((STORY_WIDTH - (margin * 2)) / (font_bold.size * 0.5))
-            y = draw_wrapped_text(title_text, font_bold, char_width_title, y, margin, color=(255, 255, 255))
-            y += 20
-            
-            # Draw Details
-            max_s = event_data.get('max_seats')
-            if max_s is None:
-                seats_display = "Nessun limite"
-            else:
-                seats_display = str(max_s)
-                
             details = [
                 ("🗓️ Data:", event_data.get('date', 'N/A')),
                 ("🎲 Sistema:", event_data.get('system', 'N/A')),
-                ("🪑 Posti:", seats_display)
+                ("🪑 Posti:", "Nessun limite" if max_s is None else str(max_s)),
             ]
-            
-            for label, value in details:
-                if value and value != 'N/A':
-                    pilmoji.text((margin, y), label, font=font_bold, fill=(200, 200, 200))
-                    char_width_val = int((STORY_WIDTH - margin - 260 - margin) / (font_regular.size * 0.5))
-                    y = draw_wrapped_text(value, font_regular, char_width_val, y, margin + 260, color=(255, 255, 255))
-                    y += 10
-                    
-            y += 10
-            
-            # Draw Extra Info (Dettagli)
-            extra = to_plain(event_data.get('extra_info')).strip()
-            if extra:
-                pilmoji.text((margin, y), "🏷️ Dettagli:", font=font_bold, fill=(200, 200, 200))
-                y += font_bold.size + 10
-                char_width_extra = int((STORY_WIDTH - (margin * 2)) / (font_regular.size * 0.5))
-                y = draw_wrapped_text(extra, font_regular, char_width_extra, y, margin, color=(240, 240, 240))
-                y += 20
-                
-            # Draw Description
-            desc = to_plain(event_data.get('description')).strip()
-            if desc:
-                desc_text = f"📝 {desc}"
-                max_y = STORY_HEIGHT - margin
-                available_height = max(80, max_y - y)
-                
-                # Dynamically choose font size from 35 down to 20 to fit available height
-                chosen_size = 35
-                for sz in range(35, 19, -2):
-                    c_w = int((STORY_WIDTH - (margin * 2)) / (sz * 0.5))
-                    h = measure_wrapped_text_height(desc_text, sz, c_w)
-                    chosen_size = sz
-                    if h <= available_height:
-                        break
-                
-                try:
-                    font_desc_dynamic = ImageFont.truetype(os.path.join(FONTS_DIR, "Roboto-Regular.ttf"), chosen_size)
-                except Exception:
-                    font_desc_dynamic = ImageFont.load_default()
-                    
-                char_width_wrap = int((STORY_WIDTH - (margin * 2)) / (font_desc_dynamic.size * 0.5))
-                y = draw_wrapped_text(desc_text, font_desc_dynamic, char_width_wrap, y, margin, color=(220, 220, 220), max_y=max_y)
+        content = {
+            "title": title,
+            "details": details,
+            "extra": _story_text(event_data.get('extra_info')),
+            "desc": _story_text(event_data.get('description')),
+        }
+
+        has_image = bool(original_image_path and os.path.exists(original_image_path))
+        if has_image:
+            with Image.open(original_image_path) as im:
+                image_height, top, ops = _fit_story_layout(content, im.size)
+                natural = int(im.height * (STORY_WIDTH / im.width))
+                if natural > image_height:
+                    # Taller than its band: crop to the band instead of covering the text
+                    im_resized = ImageOps.fit(im, (STORY_WIDTH, image_height), Image.Resampling.LANCZOS)
+                else:
+                    im_resized = im.resize((STORY_WIDTH, natural), Image.Resampling.LANCZOS)
+                story_img.paste(im_resized, (0, 0))
+        else:
+            _, top, ops = _fit_story_layout(content, None)
+
+        with Pilmoji(story_img) as pilmoji:
+            for x, y, text, font, colour in ops:
+                pilmoji.text((STORY_MARGIN + x, top + y), text, font=font, fill=colour)
 
         # Save
         daily_dir = get_daily_dir(output_dir, event_data.get('normalized_date'))
@@ -531,10 +608,11 @@ def create_story_image(event_data, original_image_path, output_dir):
         filepath = os.path.join(daily_dir, filename)
         story_img.save(filepath, quality=90)
         return filepath
-        
+
     except Exception as e:
         logger.error(f"Error creating story image: {e}")
         return None
+
 
 def create_recap_story_image(events, collage_path, date_str, output_dir):
     try:
@@ -595,8 +673,15 @@ def create_recap_story_image(events, collage_path, date_str, output_dir):
             pilmoji.text((margin, y), date_title, font=font_bold, fill=(255, 255, 255))
             y += font_bold.size + 40
             
-            # Draw Events
-            for ev in events:
+            # Draw Events (reminders after the tables, without seats)
+            for ev in sorted(events, key=is_reminder):
+                if is_reminder(ev):
+                    text_line = format_recap_story_reminder_line(ev)
+                    color = (255, 100, 100) if ev.get('status') == 'cancelled' else (220, 220, 220)
+                    char_width_val = int((STORY_WIDTH - margin * 2) / (font_regular.size * 0.55))
+                    y = draw_wrapped_text(text_line, font_regular, char_width_val, y, margin, color=color)
+                    y += 20
+                    continue
                 sys_str = f" ({ev.get('system')})" if ev.get('system') else ""
                 
                 booked = int(ev.get('booked_seats', 0) or 0)

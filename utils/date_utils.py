@@ -255,17 +255,22 @@ def _parse_hhmm(value):
     return (hour, minute) if hour < 24 and minute < 60 else None
 
 
+def first_time_in(text):
+    """(hour, minute) of the first valid HH:MM / HH.MM in `text`, or None."""
+    for match in _TIME_RE.finditer(text or ''):
+        time_of_day = _parse_hhmm(match.group(0))
+        if time_of_day:
+            return time_of_day
+    return None
+
+
 def extract_event_datetime(event, default_time=None) -> datetime | None:
     """Naive local datetime of an event: the day from the event dates, the time from the first HH:MM / HH.MM in
     event['date'] (else default_time, by default config.EVENT_START_TIME). None when no day can be determined."""
     day = event_date_tuple(event)
     if not day:
         return None
-    time_of_day = None
-    for match in _TIME_RE.finditer(event.get('date') or ''):
-        time_of_day = _parse_hhmm(match.group(0))
-        if time_of_day:
-            break
+    time_of_day = first_time_in(event.get('date'))
     if not time_of_day:
         time_of_day = _parse_hhmm(default_time or config.EVENT_START_TIME) or (20, 45)
     return datetime(*day, *time_of_day)
@@ -273,10 +278,12 @@ def extract_event_datetime(event, default_time=None) -> datetime | None:
 
 def google_calendar_url(event, location=None):
     """An 'add to Google Calendar' link for the event (local time, EVENTBRITE_TIMEZONE), or None when it has no date."""
+    from utils.event_kinds import event_end_datetime  # utils.event_kinds imports this module
+
     start = extract_event_datetime(event)
     if not start:
         return None
-    end = start + timedelta(hours=config.EVENT_DURATION_HOURS)
+    end = event_end_datetime(event, start, config.EVENT_DURATION_HOURS)
     params = {
         "action": "TEMPLATE",
         "text": event.get('title') or "Evento",
