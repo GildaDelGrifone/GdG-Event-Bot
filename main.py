@@ -141,16 +141,19 @@ def main():
         group=-2,
     )
 
+    # Handlers that anyone can trigger (buttons, private-chat commands) run with block=False: updates are otherwise
+    # handled one at a time, so a user spamming them (or a Telegram flood-control wait inside one of them) would hold
+    # back every other update. Channel posts and discussion forwards stay blocking: their order matters.
     # Handlers for admin commands
-    application.add_handler(CommandHandler("start", start_command))
+    application.add_handler(CommandHandler("start", start_command, block=False))
     application.add_handler(CommandHandler("event_process", manual_trigger_command, block=False))
     application.add_handler(CommandHandler("ep", manual_trigger_command, block=False))
     application.add_handler(CommandHandler("event_generate", event_generate_command, block=False))
     application.add_handler(CommandHandler("reminder_process", reminder_process_command, block=False))
-    application.add_handler(CommandHandler("event_next", event_next_command))
-    application.add_handler(CommandHandler("event_mine", event_mine_command))
-    application.add_handler(CommandHandler(["event_subs", "subs"], event_subs_command))
-    application.add_handler(MessageHandler(filters.Regex(r"^/(?:event_subs|subs)(?:_\d+|\s+\d+|$)") | filters.CaptionRegex(r"^/(?:event_subs|subs)(?:_\d+|\s+\d+|$)"), event_subs_command))
+    application.add_handler(CommandHandler("event_next", event_next_command, block=False))
+    application.add_handler(CommandHandler("event_mine", event_mine_command, block=False))
+    application.add_handler(CommandHandler(["event_subs", "subs"], event_subs_command, block=False))
+    application.add_handler(MessageHandler(filters.Regex(r"^/(?:event_subs|subs)(?:_\d+|\s+\d+|$)") | filters.CaptionRegex(r"^/(?:event_subs|subs)(?:_\d+|\s+\d+|$)"), event_subs_command, block=False))
     application.add_handler(CommandHandler("recap_generate", manual_recap_command))
     application.add_handler(CommandHandler("rg", manual_recap_command))
     application.add_handler(CommandHandler("recap_article_generate", recap_article_generate_command, block=False))
@@ -235,7 +238,8 @@ def main():
     application.add_handler(MessageHandler(filters.ALL, debug_all))
         
     # Callback queries (buttons)
-    application.add_handler(CallbackQueryHandler(handle_callback_query))
+    # Callback queries (buttons): non-blocking, see the note on the public handlers above
+    application.add_handler(CallbackQueryHandler(handle_callback_query, block=False))
 
     # Global error handler
     application.add_error_handler(global_error_handler)

@@ -1,10 +1,13 @@
+import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from telegram.error import BadRequest, RetryAfter
 
+import core.db as db
 from bot.service.posts import _execute_with_retry, update_event_messages
 from tests.support.config import eventbrite_credentials, patched_config
+from tests.support.db import TempDBMixin, create_event
 from tests.support.telegram import callback_update, make_context
 
 NOT_MODIFIED = ("Message is not modified: specified new message content and reply markup are exactly the same "
@@ -229,3 +232,58 @@ class TestEventbriteHook(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestConcurrentRefreshes(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    """Buttons run concurrently (block=False): refreshes of one event are serialised and always show the DB state."""
+
+    def setUp(self):
+        super().setUp()
+        self.context = make_context()
+        self.bot = self.context.bot
+        config_patch = patched_config(PUBLIC_CHANNEL_ID="-100123")
+        config_patch.__enter__()
+        self.addCleanup(config_patch.__exit__, None, None, None)
+
+    def channel_event(self, title):
+        return create_event(status="approved", title=title, telegram_message_id=123, max_seats=4, seats="4/4")
+
+    async def test_same_event_refreshes_wait_for_each_other_and_render_the_latest_counts(self):
+        event_id = self.channel_event("Catan")
+        release, texts = asyncio.Event(), []
+
+        async def edit(**kwargs):
+            texts.append(kwargs["text"])
+            if len(texts) == 1:
+                await release.wait()  # the first edit is slow (e.g. waiting out a flood-control RetryAfter)
+        self.bot.edit_message_text.side_effect = edit
+
+        first = asyncio.create_task(update_event_messages(self.context, event_id))
+        await asyncio.sleep(0.01)
+        db.book_seat(event_id, 1, "anna")
+        second = asyncio.create_task(update_event_messages(self.context, event_id, event={"stale": True}))
+        await asyncio.sleep(0.01)
+        self.assertEqual(len(texts), 1)  # the second refresh waits for the first one
+
+        release.set()
+        await asyncio.gather(first, second)
+        self.assertIn("4/4", texts[0])
+        self.assertIn("3/4", texts[1])  # read from the DB, not from the stale snapshot
+
+    async def test_different_events_do_not_wait_for_each_other(self):
+        slow_id, fast_id = self.channel_event("Lento"), self.channel_event("Veloce")
+        release, texts = asyncio.Event(), []
+
+        async def edit(**kwargs):
+            texts.append(kwargs["text"])
+            if "Lento" in kwargs["text"]:
+                await release.wait()
+        self.bot.edit_message_text.side_effect = edit
+
+        slow = asyncio.create_task(update_event_messages(self.context, slow_id))
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(update_event_messages(self.context, fast_id), timeout=1)
+        self.assertTrue(any("Veloce" in text for text in texts))
+        release.set()
+        await slow
+
