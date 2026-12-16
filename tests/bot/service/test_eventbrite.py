@@ -687,6 +687,11 @@ class TestCollections(EventbriteServiceCase):
             await self.publish(is_roleplay=0)
         self.mocks["add_event_to_collection"].assert_called_once_with("tavolo", "eb1")
 
+    async def test_reminders_join_no_collection(self):
+        with self.collections():
+            await self.publish(kind="reminder", max_seats=None, seats="no limit", system="", host="")
+        self.mocks["add_event_to_collection"].assert_not_called()
+
     async def test_nothing_happens_without_configured_collections(self):
         await self.publish()
         self.mocks["add_event_to_collection"].assert_not_called()
@@ -904,6 +909,8 @@ class TestLogoRetry(EventbriteServiceCase):
         self.mocks["update_ticket_capacity"].assert_called_once_with("eb1", "tc1", 3, ANY, ANY)
         self.assertEqual(self.texts(), [f"⚠️ Logo non aggiornato su Eventbrite per #{event_id} (Whoops!)"])
         self.assertEqual(self.logo_button(), f"eb_logo_{event_id}")
+
+
 
 
 if __name__ == "__main__":

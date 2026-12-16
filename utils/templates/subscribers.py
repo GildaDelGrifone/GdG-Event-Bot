@@ -1,7 +1,9 @@
 """Subscriber display, participants list, subscriber commands and the management panel."""
 import html
 
+from utils.event_kinds import is_reminder
 from utils.templates.common import EVENTBRITE_ROW_PREFIX, format_event_title_link
+from utils.templates.reminder import format_interest_counts, format_maybe_lines
 
 
 def format_reservation_subscriber_display(reservation, as_html=True):
@@ -53,7 +55,18 @@ def format_waitlist_lines(waitlist, as_html=True):
     return "\n".join(lines) + "\n"
 
 
-def format_event_participants_message(event, reservations, waitlist=None):
+def _seats_line(event, booked, max_str):
+    """'🪑 Posti occupati: N/M', or the sign-up counts of a reminder."""
+    if is_reminder(event):
+        return f"{format_interest_counts(event)}\n\n"
+    return f"🪑 Posti occupati: <b>{booked}/{max_str}</b>\n\n"
+
+
+def _maybe_lines(maybes):
+    return format_maybe_lines(maybes, lambda entry: format_reservation_subscriber_display(entry, as_html=True))
+
+
+def format_event_participants_message(event, reservations, waitlist=None, maybes=None):
     event_display = format_event_title_link(event)
     booked = int(event.get('booked_seats', 0) or 0)
     max_s = event.get('max_seats')
@@ -71,7 +84,7 @@ def format_event_participants_message(event, reservations, waitlist=None):
     )
     if date:
         text += f"🗓️ <i>{html.escape(date)}</i>\n"
-    text += f"🪑 Posti occupati: <b>{booked}/{max_str}</b>\n\n"
+    text += _seats_line(event, booked, max_str)
 
     if not reservations:
         text += "<i>Nessun partecipante iscritto al momento.</i>\n"
@@ -83,7 +96,7 @@ def format_event_participants_message(event, reservations, waitlist=None):
             posti_str = f" ({seats} posti)" if seats > 1 else ""
             text += f"{i}. <b>{display_name}</b>{posti_str}\n"
 
-    return text + format_waitlist_lines(waitlist)
+    return text + format_waitlist_lines(waitlist) + _maybe_lines(maybes)
 
 
 # The add prompt is matched by bot.handlers.subscribers.handle_admin_reply: keep the marker inside the prompt text
@@ -127,7 +140,7 @@ def format_eventbrite_mutes_line(mutes):
     return f"\n🔇 Annunci Eventbrite silenziati: {names}\n"
 
 
-def format_subscribers_panel(event, reservations, waitlist=None, mutes=None):
+def format_subscribers_panel(event, reservations, waitlist=None, mutes=None, maybes=None):
     booked = int(event.get('booked_seats', 0) or 0)
     max_s = event.get('max_seats')
     max_str = str(max_s) if max_s is not None else "Nessun limite"
@@ -135,7 +148,7 @@ def format_subscribers_panel(event, reservations, waitlist=None, mutes=None):
     text = (
         f"👥 <b>{SUBSCRIBERS_PANEL_TITLE}</b>\n"
         f"📌 {format_event_title_link(event)}\n"
-        f"🪑 Posti occupati: <b>{booked}/{max_str}</b>\n\n"
+        f"{_seats_line(event, booked, max_str)}"
     )
 
     if not reservations:
@@ -150,6 +163,7 @@ def format_subscribers_panel(event, reservations, waitlist=None, mutes=None):
     if any(res.get('source') == 'eventbrite' for res in reservations):
         text += SUBSCRIBERS_PANEL_EVENTBRITE_LEGEND
     text += format_waitlist_lines(waitlist)
+    text += _maybe_lines(maybes)
     text += format_eventbrite_mutes_line(mutes)
 
     text += (

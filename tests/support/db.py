@@ -51,6 +51,29 @@ def create_event(status="pending", original_text="raw text", image_path=None, me
     return event_id
 
 
+REMINDER_TEXT = ('🎄 NATALE IN GILDA!\n\nIl giorno di Natale la Gilda è aperta!\n'
+                 '💬 Info nel topic <a href="https://t.me/+abc">Natale in Gilda</a>.')
+
+
+def reminder_event(**overrides):
+    """The row of a one-day reminder (utils.event_kinds), as core.reminder_parser.build_reminder_data makes it."""
+    return {
+        "kind": "reminder", "title": "Natale in Gilda!", "date": "Venerdì 25-12-2026 20:45",
+        "normalized_date": "25-12-2026", "end_date": None, "normalized_end_date": None,
+        "system": "", "host": "", "seats": "no limit", "booked_seats": 0, "max_seats": None,
+        "is_roleplay": False, "extra_info": "", "description": REMINDER_TEXT, **overrides,
+    }
+
+
+def create_reminder(status="pending", message_link=None, telegram_message_id=None, **overrides):
+    """Inserts reminder_event(**overrides) and returns its id; status other than 'pending' is applied afterwards."""
+    event_id = db.insert_event(reminder_event(**overrides), None, REMINDER_TEXT,
+                               message_link=message_link, telegram_message_id=telegram_message_id)
+    if status != "pending":
+        db.update_event_status(event_id, status)
+    return event_id
+
+
 # Shared fixtures from the old subscriber tests; the dicts are kept verbatim because tests assert on their fields.
 SUBSCRIBED_EVENT = {
     "title": "Avventura D&D",

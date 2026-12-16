@@ -6,7 +6,7 @@ from bot.callbacks.router import handle_callback_query
 from bot.handlers.subscribers import handle_admin_reply
 from bot.state import runtime_state
 from tests.support.config import as_admin_chat
-from tests.support.db import TempDBMixin, create_event
+from tests.support.db import TempDBMixin, create_event, create_reminder
 from tests.support.telegram import admin_update, callback_update, make_context, make_message, text_link
 
 
@@ -66,6 +66,29 @@ class TestEditMenu(TempDBMixin, unittest.IsolatedAsyncioTestCase):
         self.assertIn("Formato data non valido", update.message.reply_text.call_args.args[0])
         self.assertEqual(db.get_event(self.event_id)["normalized_date"], "10-12-2026")
         self.assertIn(900, runtime_state.edit_prompts)
+
+    async def test_a_reminder_has_its_own_fields(self):
+        reminder_id = create_reminder(date="Sabato 12-12-2026", normalized_date="12-12-2026")
+        query = await self.press(f"editmenu_{reminder_id}")
+        menu = _buttons(query.edit_message_reply_markup.call_args.kwargs["reply_markup"])
+        self.assertIn(f"editfield_{reminder_id}_end", menu)
+        self.assertNotIn(f"editfield_{reminder_id}_system", menu)
+        self.assertNotIn(f"edittype_{reminder_id}", menu)
+
+        await self.press(f"editfield_{reminder_id}_end")
+        self.assertIn("Fine", self.context.bot.send_message.call_args.kwargs["text"])
+        self.assertEqual(runtime_state.edit_prompts[900][1], "/reminder_edit_end_date")
+
+    async def test_the_signups_toggle_opens_them_and_keeps_the_menu(self):
+        reminder_id = create_reminder(date="Sabato 12-12-2026", normalized_date="12-12-2026")
+        query = await self.press(f"editinterest_{reminder_id}")
+        self.assertEqual(db.get_event(reminder_id)["reminder_signups"], 1)
+        menu = query.message.edit_text.call_args.kwargs["reply_markup"]
+        self.assertIn(f"editinterest_{reminder_id}", _buttons(menu))
+
+    async def test_the_end_field_is_not_offered_on_a_play_event(self):
+        await self.press(f"editfield_{self.event_id}_end")
+        self.context.bot.send_message.assert_not_called()
 
     async def test_an_answer_after_a_restart_asks_to_reopen_the_menu(self):
         update, _ = await self.answer_prompt("Nuovo Titolo")

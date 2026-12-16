@@ -33,6 +33,8 @@ def format_wordpress_draft_created(wp_link):
 
 ASTRO_DRAFT_PROGRESS = "⏳ Generazione della bozza sul sito in corso..."
 ASTRO_CREATE_ERROR = "❌ Errore durante la creazione dell'articolo sul sito."
+# The night has only reminders (utils.event_kinds): the article is about game tables, so none is written
+ARTICLE_SKIPPED_ONLY_REMINDERS = "ℹ️ Nessun tavolo da gioco in questa data (solo promemoria): articolo non creato."
 
 
 def format_astro_draft_created(draft_link, public_link):

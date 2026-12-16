@@ -1,6 +1,9 @@
 """/event_cancel, /event_cancel_eventbrite and /event_delete: the [❌ Annulla Evento], [🚫 Annulla su Eventbrite] and
 [🗑️ Elimina evento] buttons as commands. Like the buttons they only ask for confirmation: the reply carries the same
-confirmation keyboard (marked as coming from a command), and bot.callbacks.events does the work."""
+confirmation keyboard (marked as coming from a command), and bot.callbacks.events does the work.
+
+/event_discard is the [Discard] button as a command, for a pending event whose card was deleted from the admin chat.
+Like the button it acts at once (a discarded event stays restorable for DISCARDED_RETENTION_DAYS)."""
 import logging
 
 from telegram import Update
@@ -10,14 +13,18 @@ from bot.common.auth import admin_only, describe_user
 from bot.common.messages import resolve_message
 from bot.common.parsing import resolve_event_id
 from bot.keyboards import (
-    get_cancel_confirmation_keyboard, get_delete_confirmation_keyboard, get_eventbrite_cancel_confirmation_keyboard,
+    get_cancel_confirmation_keyboard, get_delete_confirmation_keyboard, get_discarded_event_keyboard,
+    get_eventbrite_cancel_confirmation_keyboard,
 )
+from bot.service.edits import redraw_stored_admin_card
 from bot.service.eventbrite import eventbrite_cancellable
-from core.db import get_event
+from core import config
+from core.db import discard_event, get_event
 from utils.templates.approval import (
-    CANCEL_ONLY_APPROVED, EVENT_CANCEL_EVENTBRITE_USAGE, EVENT_CANCEL_USAGE, EVENT_DELETE_USAGE,
-    POPUP_ALREADY_CANCELLED, POPUP_DELETE_EB_ORDERS_OPEN, POPUP_DELETE_ONLY_CANCELLED,
+    CANCEL_ONLY_APPROVED, DISCARDED_SUFFIX, EVENT_CANCEL_EVENTBRITE_USAGE, EVENT_CANCEL_USAGE, EVENT_DELETE_USAGE,
+    EVENT_DISCARD_USAGE, POPUP_ALREADY_CANCELLED, POPUP_DELETE_EB_ORDERS_OPEN, POPUP_DELETE_ONLY_CANCELLED,
     POPUP_NOTHING_TO_CANCEL_ON_EVENTBRITE, format_cancel_prompt, format_delete_prompt, format_eb_cancel_prompt,
+    format_event_discarded, format_stale_card_popup,
 )
 from utils.templates.common import format_event_id_not_found
 
@@ -85,3 +92,22 @@ async def event_delete_command(update: Update, context: ContextTypes.DEFAULT_TYP
         return
     await _ask(update, msg, event, "delete", format_delete_prompt(event),
                get_delete_confirmation_keyboard(event['id'], from_command=True))
+
+
+@admin_only()
+async def event_discard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Same as [Discard]: pending events only, no confirmation (the event stays restorable)."""
+    msg, event = await _load_event(update, EVENT_DISCARD_USAGE)
+    if not event:
+        return
+    event_id = event['id']
+    if event.get('status') != 'pending' or not discard_event(event_id):
+        current = get_event(event_id) or event
+        await msg.reply_text(format_stale_card_popup(current.get('status')))
+        return
+    logger.info(f"{describe_user(update.effective_user)} discarded event #{event_id} by command "
+                f"(kept {config.DISCARDED_RETENTION_DAYS} days, restorable).")
+    # The card may have been deleted from the admin chat (the usual reason for the command): then this is a no-op
+    await redraw_stored_admin_card(context.bot, get_event(event_id) or event, DISCARDED_SUFFIX,
+                                   get_discarded_event_keyboard(event_id))
+    await msg.reply_text(format_event_discarded(event, config.DISCARDED_RETENTION_DAYS))

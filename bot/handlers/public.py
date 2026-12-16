@@ -6,14 +6,18 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from core import config
-from core.db import get_event, get_reservations_for_event, get_upcoming_events, get_user_upcoming_reservations, get_waitlist
+from core.db import (
+    get_event, get_maybes, get_reservations_for_event, get_upcoming_events, get_user_upcoming_reservations, get_waitlist,
+)
 from utils.templates.public import (
     EVENT_MINE_NONE, EVENT_NEXT_CANCELLED_SUFFIX, EVENT_NEXT_DATE_PAST, EVENT_NEXT_INVALID_DATE, EVENT_NEXT_NONE,
     EVENT_NEXT_PENDING_SUFFIX, EVENT_REMOVED, EVENT_SUBS_INVALID_ID, EVENT_SUBS_USAGE, START_INVALID_ID,
     START_WELCOME, format_event_mine_prefix, format_event_next_entry, format_event_next_none_for_day, format_event_next_prefix,
 )
 from utils.templates.subscribers import format_event_participants_message
-from utils.date_utils import DAYS_IT, event_date_tuple, parse_day_filter
+from utils.date_utils import DAYS_IT, parse_day_filter
+from utils.event_kinds import is_reminder, runs_on
+from utils.templates.reminder import format_event_next_reminder_entry
 from bot.common.auth import describe_user, is_command_chat
 from bot.common.messages import reply_in_chunks, resolve_message
 from bot.service.listings import event_links, event_title_and_date, format_event_mine_entry_for, render_my_bookings
@@ -30,6 +34,8 @@ def _format_event_next_entry(ev, bot_username):
     elif ev.get('status') == 'cancelled':
         status_suffix = EVENT_NEXT_CANCELLED_SUFFIX
 
+    if is_reminder(ev):
+        return format_event_next_reminder_entry(ev['id'], escaped_title, status_suffix, ev, event_links(ev, bot_username))
     return format_event_next_entry(ev['id'], escaped_title, status_suffix, escaped_date, event_links(ev, bot_username))
 
 
@@ -65,7 +71,8 @@ async def event_next_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     events = get_upcoming_events(include_today=True)
     if day:
-        events = [ev for ev in events if event_date_tuple(ev) == (day.year, day.month, day.day)]
+        # a multi-day reminder is listed on every day it runs
+        events = [ev for ev in events if runs_on(ev, (day.year, day.month, day.day))]
     day_label = f"{DAYS_IT[day.weekday()]} {day.strftime('%d-%m-%Y')}" if day else ""
     if not events:
         await message.reply_text(format_event_next_none_for_day(day_label) if day else EVENT_NEXT_NONE)
@@ -118,7 +125,8 @@ async def _reply_with_participants(message, event_id):
     if not event:
         await message.reply_text(EVENT_REMOVED)
         return
-    text = format_event_participants_message(event, get_reservations_for_event(event_id), get_waitlist(event_id))
+    text = format_event_participants_message(event, get_reservations_for_event(event_id), get_waitlist(event_id),
+                                             get_maybes(event_id))
     await message.reply_text(text, parse_mode="HTML", disable_web_page_preview=True)
 
 

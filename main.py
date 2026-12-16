@@ -21,8 +21,11 @@ from bot.handlers.control import (
 )
 from bot.handlers.edit import event_edit_command
 from bot.handlers.eventbrite import event_publish_eventbrite_command
-from bot.handlers.event_status import event_cancel_command, event_cancel_eventbrite_command, event_delete_command
+from bot.handlers.event_status import (
+    event_cancel_command, event_cancel_eventbrite_command, event_delete_command, event_discard_command,
+)
 from bot.handlers.ingestion import process_message, manual_trigger_command
+from bot.handlers.reminder import reminder_process_command
 from bot.handlers.public import event_mine_command, event_next_command, event_subs_command, start_command
 from bot.handlers.recap import manual_recap_command, recap_article_generate_command, recap_reminder_send_command, handle_discussion_forward
 from bot.handlers.repost import event_repost_command, event_schedule_invoke_command
@@ -143,6 +146,7 @@ def main():
     application.add_handler(CommandHandler("event_process", manual_trigger_command, block=False))
     application.add_handler(CommandHandler("ep", manual_trigger_command, block=False))
     application.add_handler(CommandHandler("event_generate", event_generate_command, block=False))
+    application.add_handler(CommandHandler("reminder_process", reminder_process_command, block=False))
     application.add_handler(CommandHandler("event_next", event_next_command))
     application.add_handler(CommandHandler("event_mine", event_mine_command))
     application.add_handler(CommandHandler(["event_subs", "subs"], event_subs_command))
@@ -163,12 +167,13 @@ def main():
         "event_edit_title", "event_edit_date",
         "event_edit_system", "event_edit_seats", "event_edit_booked",
         "event_edit_host", "event_edit_extra", "event_edit_extra_add", "event_edit_description",
-        "event_edit_image", "event_edit_type", "event_edit_booking"
+        "event_edit_image", "event_edit_type", "event_edit_booking", "reminder_edit_end_date", "reminder_edit_interest"
     ]
     for cmd in edit_cmds:
         application.add_handler(CommandHandler(cmd, event_edit_command, block=False))
     application.add_handler(CommandHandler("event_regenerate_story", event_regenerate_story_command, block=False))
     application.add_handler(CommandHandler("event_publish_eventbrite", event_publish_eventbrite_command, block=False))
+    application.add_handler(CommandHandler("event_discard", event_discard_command))
     application.add_handler(CommandHandler("event_cancel", event_cancel_command))
     application.add_handler(CommandHandler("event_cancel_eventbrite", event_cancel_eventbrite_command))
     application.add_handler(CommandHandler("event_delete", event_delete_command))
@@ -181,9 +186,10 @@ def main():
     application.add_handler(CommandHandler("event_schedule_list", event_schedule_list_command, block=False))
 
     # Caption command handlers (PTB CommandHandler only matches message.text, not message.caption)
-    application.add_handler(MessageHandler(filters.CaptionRegex(r"^/event_edit_"), event_edit_command, block=False))
+    application.add_handler(MessageHandler(filters.CaptionRegex(r"^/(event_edit_|reminder_edit_)"), event_edit_command, block=False))
     application.add_handler(MessageHandler(filters.CaptionRegex(r"^/(event_process|ep)(\s|$|@)"), manual_trigger_command, block=False))
     application.add_handler(MessageHandler(filters.CaptionRegex(r"^/event_generate(\s|$|@)"), event_generate_command, block=False))
+    application.add_handler(MessageHandler(filters.CaptionRegex(r"^/reminder_process(\s|$|@)"), reminder_process_command, block=False))
     application.add_handler(MessageHandler(filters.CaptionRegex(r"^/event_regenerate_story(\s|$|@)"), event_regenerate_story_command, block=False))
     application.add_handler(MessageHandler(filters.CaptionRegex(r"^/event_publish_eventbrite(\s|$|@)"), event_publish_eventbrite_command, block=False))
     application.add_handler(MessageHandler(filters.CaptionRegex(r"^/(recap_generate|rg)(\s|$|@)"), manual_recap_command))

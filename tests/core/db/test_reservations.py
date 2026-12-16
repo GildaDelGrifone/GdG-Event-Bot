@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 import core.db as db
 from core.db.reservations import normalize_identity
-from tests.support.db import SUBSCRIBED_EVENT, TempDBMixin, create_event, create_subscribed_event
+from tests.support.db import SUBSCRIBED_EVENT, TempDBMixin, create_event, create_reminder, create_subscribed_event
 
 
 class TestNormalizeIdentity(unittest.TestCase):
@@ -71,6 +71,17 @@ class TestConflictingEvents(TempDBMixin, unittest.TestCase):
         conflict_ids = [c["id"] for c in conflicts_multi]
         self.assertIn(event_id, conflict_ids)
         self.assertIn(ev2_id, conflict_ids)
+
+
+class TestRemindersNeverConflict(TempDBMixin, unittest.TestCase):
+    def test_no_conflict_to_or_from_a_reminder(self):
+        table = create_event(status="approved", normalized_date="25-12-2026", max_seats=4, seats="4/4")
+        reminder = create_reminder(status="approved", reminder_signups=1)  # also on 25-12-2026
+        db.book_seat(table, 1, "anna")
+        db.join_interest(reminder, 1, "anna")
+
+        self.assertEqual(db.get_user_conflicting_events(table, user_id=1, username="anna"), [])
+        self.assertEqual(db.get_user_conflicting_events(reminder, user_id=1, username="anna"), [])
 
 
 class TestUserUpcomingReservations(TempDBMixin, unittest.TestCase):

@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 
 from core.db.connection import db_safe, execute, execute_many, fetch_all, fetch_one, transaction
 from utils.date_utils import event_date_tuple, parse_date_tuple_from_str
+from utils.event_kinds import EVENT_KIND, event_last_day
 from utils.rich_text import sanitize_rich_text
 
 EDITABLE_EVENT_FIELDS = frozenset({
@@ -9,6 +10,7 @@ EDITABLE_EVENT_FIELDS = frozenset({
     'seats', 'booked_seats', 'max_seats', 'description', 'extra_info',
     'discussion_message_id', 'discussion_chat_id', 'image_path', 'is_roleplay',
     'admin_message_id', 'admin_only_booking', 'duration_minutes', 'eventbrite_header',
+    'end_date', 'normalized_end_date', 'reminder_signups',  # reminders only (utils.event_kinds)
 })
 _MESSAGE_ID_COLUMNS = frozenset({'telegram_message_id', 'discussion_message_id', 'admin_message_id'})
 # Written only by the Eventbrite service, never through /event_edit_*
@@ -32,8 +34,8 @@ def insert_event(event_data, image_path, original_text, message_link=None, teleg
         '''
         INSERT INTO events (title, date, normalized_date, system, host, seats, booked_seats, max_seats, description,
                             extra_info, original_text, image_path, status, is_recap, message_link, telegram_message_id, is_roleplay,
-                            duration_minutes, eventbrite_header)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?)
+                            duration_minutes, eventbrite_header, kind, end_date, normalized_end_date, reminder_signups)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''',
         (
             event_data.get('title', ''),
@@ -53,6 +55,10 @@ def insert_event(event_data, image_path, original_text, message_link=None, teleg
             1 if event_data.get('is_roleplay') in _TRUTHY_ROLEPLAY else 0,
             event_data.get('duration_minutes'),
             sanitize_rich_text(event_data.get('eventbrite_header')) or None,
+            event_data.get('kind') or EVENT_KIND,
+            event_data.get('end_date') or None,
+            event_data.get('normalized_end_date') or None,
+            1 if event_data.get('reminder_signups') else 0,
         ),
     )
 
@@ -77,6 +83,7 @@ def delete_event(event_id):
     with transaction() as cur:
         cur.execute('DELETE FROM reservations WHERE event_id = ?', (event_id,))
         cur.execute('DELETE FROM waitlist WHERE event_id = ?', (event_id,))
+        cur.execute('DELETE FROM reminder_maybes WHERE event_id = ?', (event_id,))
         cur.execute('DELETE FROM eventbrite_mutes WHERE event_id = ?', (event_id,))
         cur.execute('DELETE FROM events WHERE id = ?', (event_id,))
     return True
@@ -149,9 +156,10 @@ def clear_eventbrite_info(event_id):
 
 @db_safe()
 def get_event(event_id):
-    """The event row plus `waitlist_count` (people queued for a seat)."""
+    """The event row plus `waitlist_count` (people queued for a seat) and `maybe_count` ("Forse" on a reminder)."""
     return fetch_one(
-        'SELECT events.*, (SELECT COUNT(*) FROM waitlist WHERE waitlist.event_id = events.id) AS waitlist_count '
+        'SELECT events.*, (SELECT COUNT(*) FROM waitlist WHERE waitlist.event_id = events.id) AS waitlist_count, '
+        '(SELECT COUNT(*) FROM reminder_maybes WHERE reminder_maybes.event_id = events.id) AS maybe_count '
         'FROM events WHERE id = ?', (event_id,)
     )
 
@@ -264,6 +272,8 @@ def get_approved_events_for_date(date_str):
 def get_upcoming_events(include_today=True, now=None):
     """Approved and pending events from today (or tomorrow) on, chronologically; undated events last.
 
+    A multi-day reminder that started earlier is kept until its last day (utils.event_kinds.event_last_day).
+
     `now` (a datetime) replaces the current time, for jobs and tests that run for a given day."""
     now = now or datetime.now()
     today = (now.year, now.month, now.day)
@@ -271,9 +281,10 @@ def get_upcoming_events(include_today=True, now=None):
     dated, undated = [], []
     for ev in fetch_all("SELECT * FROM events WHERE status IN ('approved', 'pending')"):
         day = event_date_tuple(ev)
+        last_day = event_last_day(ev)  # a multi-day reminder stays listed until its last day
         if not day:
             undated.append(ev)
-        elif day > today or (include_today and day == today):
+        elif last_day > today or (include_today and last_day == today):
             dated.append((day, ev))
 
     dated.sort(key=lambda item: (item[0], item[1].get('id', 0)))

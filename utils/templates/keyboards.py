@@ -133,6 +133,17 @@ BUTTON_UNBOOK = "➖ Annulla"
 BUTTON_RELEASE_SEAT = "➖ Libera un posto"
 
 
+# Sign-ups of a reminder (utils.event_kinds) with open sign-ups
+BUTTON_INTEREST_JOIN = "🙋 Ci sarò"
+BUTTON_INTEREST_MAYBE = "🤔 Forse"
+BUTTON_INTEREST_LEAVE = "➖ Non vengo più"
+
+
+def format_signups_toggle_button(signups_open):
+    """✏️ Modifica of a reminder: opens/closes its sign-ups; shows the current state."""
+    return "🙋 Adesioni: aperte → chiudi" if signups_open else "🙋 Adesioni: chiuse → apri"
+
+
 BUTTON_CALENDAR = "📅 Calendario"
 
 

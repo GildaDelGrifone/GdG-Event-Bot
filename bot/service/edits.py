@@ -22,6 +22,9 @@ from bot.common.messages import CAPTION_LIMIT, is_not_modified_error, truncate_c
 from bot.common.parsing import UNLIMITED_SEATS_DISPLAY, parse_seats_input
 from bot.common.previews import build_admin_warning_block
 from bot.keyboards import admin_card_keyboard
+from bot.service.edit_errors import EditInputError
+from bot.service.reminder_edits import drop_end_not_after, edit_end_date, edit_reminder_signups
+from bot.service.notices import send_date_change_notice
 from bot.service.posts import update_event_messages
 from bot.state import runtime_state
 
@@ -46,27 +49,23 @@ EDIT_COMMAND_FIELDS = {
     "/event_edit_image": "image_path",
     "/event_edit_type": "is_roleplay",
     "/event_edit_booking": "admin_only_booking",
+    "/reminder_edit_end_date": "end_date",  # reminders only (bot.service.reminder_edits)
+    "/reminder_edit_interest": "reminder_signups",  # reminders only: 🙋 Ci sarò / 🤔 Forse buttons
 }
 
 # Commands whose value keeps the message's hidden links (utils.rich_text); the others take the plain text
 RICH_EDIT_COMMANDS = frozenset({"/event_edit_extra", "/event_edit_extra_add", "/event_edit_description"})
 
 # Fields shown on the Eventbrite listing: editing one of them re-pushes the event page
-EVENTBRITE_CONTENT_FIELDS = frozenset({"title", "date", "system", "host", "extra_info", "description", "is_roleplay", "seats"})
+EVENTBRITE_CONTENT_FIELDS = frozenset({
+    "title", "date", "end_date", "system", "host", "extra_info", "description", "is_roleplay", "seats",
+})
 
 ROLEPLAY_TRUE_TOKENS = {"rpg", "gdr", "ruolo", "master", "true", "1", "si", "sì", "yes"}
 ROLEPLAY_FALSE_TOKENS = {"boardgame", "gdt", "tavolo", "host", "false", "0", "no", "non rpg", "non gdr"}
 ADMIN_ONLY_TRUE_TOKENS = {"admin", "solo admin", "chiuse", "true", "1", "si", "sì", "yes", "on"}
 ADMIN_ONLY_FALSE_TOKENS = {"libere", "aperte", "tutti", "false", "0", "no", "off"}
 CLEAR_EXTRA_TOKENS = {"null", "nessuno", "0", "none", "elimina", "cancella"}
-
-
-class EditInputError(Exception):
-    """Invalid /event_edit_* value; `reply` is shown to the admin."""
-    def __init__(self, reply, parse_mode=None):
-        super().__init__(reply)
-        self.reply = reply
-        self.parse_mode = parse_mode
 
 
 def _ensure_booked_not_below_eventbrite(event_id, new_booked):
@@ -82,6 +81,8 @@ async def _edit_date(update, event_id, current_event, value):
     formatted_date, norm_date = format_standard_event_date(*parsed)
     success = update_event_field(event_id, "date", formatted_date)
     success = update_event_field(event_id, "normalized_date", norm_date) and success
+    if success:
+        drop_end_not_after(event_id, current_event, norm_date)
 
     old_image_path = current_event.get("image_path")
     if success and old_image_path:
@@ -206,6 +207,8 @@ FIELD_EDITORS = {
     "extra_info": _edit_extra_info,
     "is_roleplay": _edit_roleplay_type,
     "admin_only_booking": _edit_admin_only_booking,
+    "end_date": edit_end_date,
+    "reminder_signups": edit_reminder_signups,
 }
 
 
@@ -280,6 +283,11 @@ async def refresh_admin_message(target_msg, event, image_changed, keyboard=None)
             logger.error(f"Error editing admin message: {e}")
 
 
+def _date_moved(old_event, event):
+    """True when the shown date/time or the day of the event changed."""
+    return (old_event.get('date'), old_event.get('normalized_date')) != (event.get('date'), event.get('normalized_date'))
+
+
 def editor_for(cmd):
     field = EDIT_COMMAND_FIELDS[cmd]
     return FIELD_EDITORS.get(cmd) or FIELD_EDITORS.get(field) or _plain_field_editor(field)
@@ -333,6 +341,9 @@ async def apply_edit(context, event_id, cmd, value, reply, admin_user, target_ms
             eventbrite_content=field in EVENTBRITE_CONTENT_FIELDS,
             eventbrite_type_changed=(field == "is_roleplay"),
         )
+
+    if field == "date" and event['status'] == 'approved' and _date_moved(current_event, event):
+        await send_date_change_notice(context, current_event, event)
 
     await reply(format_edit_done(field))
     return True

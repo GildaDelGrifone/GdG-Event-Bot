@@ -45,12 +45,19 @@ CONFLICT_WARNING_FOOTER = (
 )
 
 
-def format_conflict_warning(user_tag, count, items):
+# Same warning when an admin moves an event to a day where a subscriber already holds seats elsewhere
+CONFLICT_WARNING_MOVED_FOOTER = (
+    "\n\n<i>L'evento è stato spostato in un giorno in cui risulti già iscritto ad altro: "
+    "ricordati di liberare il posto dall'evento a cui non parteciperai!</i>"
+)
+
+
+def format_conflict_warning(user_tag, count, items, footer=CONFLICT_WARNING_FOOTER):
     if count == 1:
         header = f"⚠️ <b>Attenzione {user_tag}:</b> risulti già iscritto a un altro evento per la stessa data:\n"
     else:
         header = f"⚠️ <b>Attenzione {user_tag}:</b> risulti già iscritto ad altri {count} eventi per la stessa data:\n"
-    return header + "\n".join(items) + CONFLICT_WARNING_FOOTER
+    return header + "\n".join(items) + footer
 
 
 def format_conflict_item(event_link, system=None):
@@ -93,10 +100,44 @@ NOTICE_CANCELLED = ("⚠️", "ANNULLATO", "Iscritti avvisati")
 NOTICE_REACTIVATED = ("✅", "RIATTIVATO", "Iscritti prenotati")
 
 
+def _seats_phrase(seats):
+    return "1 posto" if seats == 1 else f"{seats} posti"
+
+
+RELEASE_SEAT_HINT = "Se non puoi più venire, libera il posto qui sotto: lo lasci a chi è in lista d'attesa."
+
+
+def format_date_change_notice(event_link, old_date, new_date, tags=None):
+    """Discussion-group notice for /event_edit_date on an approved event, tagging its subscribers."""
+    text = (f"📅 <b>ATTENZIONE:</b> L'evento {event_link} è stato <b>SPOSTATO</b>!\n"
+            f"🗓️ Nuova data: <b>{html.escape(new_date or '')}</b> (era: {html.escape(old_date or '')})")
+    if tags:
+        text += f"\n\nIscritti avvisati: {tags}"
+    return text
+
+
+def format_date_change_dm(event_link, old_date, new_date, seats, can_release=True):
+    text = (f"📅 L'evento {event_link} a cui sei iscritto è stato <b>spostato</b>.\n"
+            f"🗓️ Nuova data: <b>{html.escape(new_date or '')}</b> (era: {html.escape(old_date or '')})\n"
+            f"🪑 Hai prenotato {_seats_phrase(seats)}.")
+    if can_release:
+        text += f"\n\n{RELEASE_SEAT_HINT}"
+    return text
+
+
+def format_cancellation_dm(event_link, date_str):
+    return (f"⚠️ L'evento {event_link} a cui eri iscritto è stato <b>ANNULLATO</b>.\n"
+            f"🗓️ {html.escape(date_str or '')}")
+
+
+def format_reactivation_dm(event_link, date_str, seats):
+    return (f"✅ L'evento {event_link} a cui eri iscritto è stato <b>RIATTIVATO</b>!\n"
+            f"🗓️ {html.escape(date_str or '')}\n🪑 La tua prenotazione è ancora valida: {_seats_phrase(seats)}.")
+
+
 def format_event_reminder(event_link, date_str, seats):
-    seats_str = "1 posto" if seats == 1 else f"{seats} posti"
-    return (f"⏰ Promemoria: oggi c'è {event_link}\n🗓️ {html.escape(date_str or '')}\n🪑 Hai prenotato {seats_str}.\n\n"
-            "Se non puoi più venire, libera il posto qui sotto: lo lasci a chi è in lista d'attesa.")
+    return (f"⏰ Promemoria: oggi c'è {event_link}\n🗓️ {html.escape(date_str or '')}\n"
+            f"🪑 Hai prenotato {_seats_phrase(seats)}.\n\n{RELEASE_SEAT_HINT}")
 
 
 def format_seat_released_from_dm(event_link):

@@ -18,7 +18,8 @@ from bot.common.messages import resolve_message
 from bot.common.parsing import extract_event_id_from_reply
 from bot.handlers.albums import extract_image_bytes_from_update
 from bot.keyboards import admin_card_keyboard
-from bot.service.edits import EDIT_COMMAND_FIELDS, RICH_EDIT_COMMANDS, EditInputError, apply_edit
+from bot.service.edit_errors import EditInputError
+from bot.service.edits import EDIT_COMMAND_FIELDS, RICH_EDIT_COMMANDS, apply_edit
 from bot.state import runtime_state
 
 logger = logging.getLogger(__name__)

@@ -5,11 +5,11 @@ from bot.callbacks.router import handle_callback_query
 from bot.handlers.recap import handle_discussion_forward
 from bot.state import runtime_state
 from core.ai_parser import GeminiQuotaError
-from bot.callbacks.recap import run_article_pipeline
+from bot.callbacks.recap import _create_article_draft, run_article_pipeline
 from bot.keyboards import get_astro_publish_keyboard, get_wp_publish_keyboard
 from core.db import get_article_ref_for_date, get_event, update_events_article_info, update_events_wp_info
 from tests.support.config import patched_config
-from tests.support.db import TempDBMixin, create_event, sample_event
+from tests.support.db import TempDBMixin, create_event, reminder_event, sample_event
 from tests.support.telegram import callback_update, make_bot, make_context, make_message, make_update
 
 
@@ -321,6 +321,24 @@ class TestRunArticlePipeline(unittest.IsolatedAsyncioTestCase):
         collage.assert_called_once()
         draft.assert_called_once_with(bot, "999", "23-10-2026", "Venerdì", events, "/fake/collage.jpg")
         bot.send_message.assert_called_once()
+
+
+class TestArticleLeavesRemindersOut(unittest.IsolatedAsyncioTestCase):
+    async def test_reminders_are_not_in_the_article(self):
+        bot = make_bot()
+        table, reminder = sample_event(id=1, title="Catan"), reminder_event(id=2)
+        with patched_config(ARTICLE_BACKEND="astro"), \
+             patch("bot.callbacks.recap._generate_article", return_value=None) as generate:
+            await _create_article_draft(bot, "999", "25-12-2026", "Venerdì", [table, reminder], None)
+        self.assertEqual([ev["id"] for ev in generate.call_args.args[3]], [1])
+
+    async def test_a_night_with_only_reminders_has_no_article(self):
+        bot = make_bot()
+        with patch("bot.callbacks.recap._generate_article") as generate:
+            await _create_article_draft(bot, "999", "25-12-2026", "Venerdì", [reminder_event(id=2)], None)
+        generate.assert_not_called()
+        self.assertIn("solo promemoria", bot.send_message.call_args.kwargs["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

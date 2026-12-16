@@ -18,7 +18,9 @@ from bot.keyboards import (
 )
 from bot.state import runtime_state
 from tests.support.config import eventbrite_credentials, patched_config
-from tests.support.db import TempDBMixin, create_deep_link_event, create_no_username_event, create_subscribed_event
+from tests.support.db import (
+    TempDBMixin, create_deep_link_event, create_no_username_event, create_reminder, create_subscribed_event,
+)
 
 
 def callbacks(keyboard):
@@ -279,6 +281,40 @@ class TestAdminOnlyBookingKeyboards(TempDBMixin, unittest.TestCase):
         with eventbrite_credentials():
             kb = get_approved_event_keyboard(self.event_id, self.event)
         self.assertNotIn(f"eb_publish_{self.event_id}", [b.callback_data for row in kb.inline_keyboard for b in row])
+
+
+class TestReminderKeyboards(TempDBMixin, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.reminder = db.get_event(create_reminder(status="approved"))
+
+    def test_no_booking_buttons(self):
+        self.assertIsNone(get_event_booking_keyboard(self.reminder["id"], event=self.reminder, bot_username="bot"))
+
+    def test_edit_menu_has_only_the_reminder_fields(self):
+        rows = get_edit_menu_keyboard(self.reminder).inline_keyboard
+        labels = [button.text for row in rows for button in row]
+        self.assertEqual(labels[:4], ["Titolo", "Inizio", "Fine", "Testo"])
+        self.assertEqual(len(labels), 6)  # plus 🙋 Adesioni and ↩️ Indietro: no type or admin-only toggle
+        self.assertEqual(rows[-2][0].callback_data, f"editinterest_{self.reminder['id']}")
+        self.assertIn("chiuse", rows[-2][0].text)
+        self.assertEqual(rows[-1][0].callback_data, f"editback_{self.reminder['id']}")
+
+    def test_open_signups_show_ci_saro_forse_lista_and_non_vengo_piu(self):
+        reminder = {**self.reminder, "reminder_signups": 1}
+        rows = get_event_booking_keyboard(reminder["id"], event=reminder, bot_username="bot").inline_keyboard
+        rid = reminder["id"]
+        self.assertEqual([b.callback_data for b in rows[0]], [f"remjoin_{rid}", f"remmaybe_{rid}"])
+        self.assertEqual([b.text for b in rows[0]], ["🙋 Ci sarò", "🤔 Forse"])
+        self.assertEqual(rows[1][0].url, f"https://t.me/bot?start=subs_{rid}")
+        self.assertEqual(rows[1][1].callback_data, f"remleave_{rid}")
+        self.assertIn("aperte", get_edit_menu_keyboard(reminder).inline_keyboard[-2][0].text)
+
+    def test_dm_keyboard_offers_non_vengo_piu_only_while_signups_are_open(self):
+        closed = get_reminder_keyboard(self.reminder).inline_keyboard[0]
+        self.assertEqual([b.text for b in closed], ["📅 Calendario"])
+        opened = get_reminder_keyboard({**self.reminder, "reminder_signups": 1}).inline_keyboard[0]
+        self.assertEqual((opened[0].text, opened[0].callback_data), ("➖ Non vengo più", f"dmunbook_{self.reminder['id']}"))
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import core.db as db
 from bot.handlers.public import event_mine_command, event_next_command, event_subs_command, start_command
 from tests.support.config import patched_config
 from utils.date_utils import DAYS_IT
-from tests.support.db import TempDBMixin, create_deep_link_event, create_event
+from tests.support.db import TempDBMixin, create_deep_link_event, create_event, create_reminder
 from tests.support.telegram import make_context, make_update, make_user
 
 ADMIN_CHAT = "-100999999"
@@ -311,6 +311,33 @@ class TestEventSubsCommand(TempDBMixin, unittest.IsolatedAsyncioTestCase):
 
         reply_text.assert_called_once()
         self.assertIn("non trovato", reply_text.call_args[0][0])
+
+
+class TestEventNextReminders(TempDBMixin, unittest.IsolatedAsyncioTestCase):
+    async def _event_next(self, text):
+        update = make_update(chat_id=ADMIN_CHAT, chat_type="group", text=text)
+        with patched_config(ADMIN_CHAT_ID=ADMIN_CHAT):
+            await event_next_command(update, make_context(bot_username="GdG_Event_bot"))
+        return update.message.reply_text.call_args[0][0]
+
+    async def test_a_reminder_is_in_italics_without_subscribers_link_and_listed_on_every_day_it_runs(self):
+        start, end = datetime.now() + timedelta(days=1), datetime.now() + timedelta(days=3)
+        reminder_id = create_reminder(
+            status="approved", title="Fiera", date=start.strftime("%d-%m-%Y"),
+            normalized_date=start.strftime("%d-%m-%Y"), end_date=end.strftime("%d-%m-%Y"),
+            normalized_end_date=end.strftime("%d-%m-%Y"), message_link="https://t.me/c/9",
+        )
+        text = await self._event_next("/event_next")
+        self.assertIn(f"📌 <i><b>Fiera</b></i> (ID {reminder_id})", text)
+        self.assertIn("🗓️ <i>Dal ", text)
+        self.assertNotIn(f"subs_{reminder_id}", text)
+
+        db.update_event_field(reminder_id, "reminder_signups", 1)
+        db.join_interest(reminder_id, 1, "anna")
+        self.assertIn(f'start=subs_{reminder_id}">🙋 Interessati (1)</a>', await self._event_next("/event_next"))
+
+        middle = (datetime.now() + timedelta(days=2)).strftime("%d-%m-%Y")
+        self.assertIn("Fiera", await self._event_next(f"/event_next {middle}"))
 
 
 if __name__ == "__main__":

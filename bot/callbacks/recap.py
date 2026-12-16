@@ -14,11 +14,13 @@ from core.db import (
 )
 from core.wordpress import discard_article, publish_article, upload_media, update_article_status
 from utils.date_utils import DAYS_IT
+from utils.event_kinds import is_reminder
 from utils.image_utils import create_collage, create_recap_story_image
 from utils.templates.recap import recap_generate_text
 from utils.templates.wordpress import (
     ARTICLE_ALREADY_PUBLISHED_SUFFIX, ARTICLE_DISCARDED_SUFFIX, ARTICLE_DISCARD_ERROR_SUFFIX,
-    ARTICLE_PUBLISHED_SUFFIX, ARTICLE_PUBLISH_ERROR_SUFFIX, ASTRO_CREATE_ERROR, ASTRO_DRAFT_PROGRESS,
+    ARTICLE_PUBLISHED_SUFFIX, ARTICLE_PUBLISH_ERROR_SUFFIX, ARTICLE_SKIPPED_ONLY_REMINDERS, ASTRO_CREATE_ERROR,
+    ASTRO_DRAFT_PROGRESS,
     RECAP_DISCARDED_SUFFIX, RECAP_PUBLISHED_SUFFIX, RECAP_STORY_CAPTION, RECAP_STORY_ERROR,
     WORDPRESS_CREATE_ERROR, WORDPRESS_DRAFT_PROGRESS,
     format_astro_article_published, format_astro_draft_created, format_wordpress_draft_created,
@@ -92,7 +94,13 @@ async def _finish_astro_draft(bot, chat_id, date_str, day_str, events, content, 
 
 
 async def _create_article_draft(bot, chat_id, date_str, day_str, events, collage_path):
-    """Uploads the images, writes the article and creates the draft on the configured backend."""
+    """Uploads the images, writes the article and creates the draft on the configured backend.
+
+    The article is about the game tables: reminders (utils.event_kinds) are left out of it."""
+    events = [ev for ev in events if not is_reminder(ev)]
+    if not events:
+        await bot.send_message(chat_id=chat_id, text=ARTICLE_SKIPPED_ONLY_REMINDERS)
+        return
     if config.ARTICLE_BACKEND == "wordpress":
         upload, generator, finish = upload_media, generate_wordpress_article, _finish_wordpress_draft
     else:

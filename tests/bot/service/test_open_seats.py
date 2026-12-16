@@ -11,7 +11,7 @@ from bot.service.open_seats import (
 )
 from bot.state import runtime_state
 from tests.support.config import patched_config
-from tests.support.db import TempDBMixin, create_event
+from tests.support.db import TempDBMixin, create_event, create_reminder
 from tests.support.telegram import make_bot
 
 NOW = datetime(2026, 11, 10, 16, 0)  # a Tuesday
@@ -202,6 +202,31 @@ class TestAdminOnlyMarker(TempDBMixin, unittest.TestCase):
         self.assertIn("— 10/10 🔒 su prenotazione", text)
         self.assertIn("— 4/4\n", text + "\n")
         self.assertNotIn("4/4 🔒", text)
+
+
+class TestReminderSection(TempDBMixin, unittest.TestCase):
+    def reminder(self, title, day, **fields):
+        return create_reminder(status="approved", title=title, date=f"{day} 20:45", normalized_date=day,
+                               message_link=LINK.format(title), **fields)
+
+    def test_reminders_get_their_own_section_after_the_days(self):
+        channel_event("Catan", "12-11-2026", max_seats=4, seats="4/4")
+        self.reminder("Festa", "11-11-2026")
+        [text] = build_open_seats_messages(open_seat_events(NOW))
+        self.assertLess(text.index("Catan"), text.index("📌 <b>Promemoria</b>"))
+        self.assertIn('• <i><a href="https://t.me/canale/Festa"><b>Festa</b></a></i> — <i>11-11-2026 20:45</i>', text)
+        self.assertNotIn("Mercoledì 11-11", text)  # no day block for the reminder
+
+    def test_open_signups_show_how_many_are_coming(self):
+        rid = self.reminder("Festa", "11-11-2026", reminder_signups=1)
+        db.join_interest(rid, 1, "anna")
+        [text] = build_open_seats_messages(open_seat_events(NOW))
+        self.assertIn("— 🙋 1 interessati", text)
+
+    def test_a_list_with_only_reminders_is_sent_and_a_running_one_is_kept(self):
+        self.reminder("Fiera", "09-11-2026", end_date="Giovedì 12-11-2026", normalized_end_date="12-11-2026")
+        [text] = build_open_seats_messages(open_seat_events(NOW))
+        self.assertIn("dal 09-11-2026 20:45 al Giovedì 12-11-2026", text)
 
 
 if __name__ == "__main__":

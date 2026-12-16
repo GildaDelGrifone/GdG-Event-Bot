@@ -37,7 +37,11 @@ TABLES = (
         discarded_at TEXT,
         admin_only_booking INTEGER DEFAULT 0,
         duration_minutes INTEGER,
-        eventbrite_header TEXT
+        eventbrite_header TEXT,
+        kind TEXT DEFAULT 'event',
+        end_date TEXT,
+        normalized_end_date TEXT,
+        reminder_signups INTEGER DEFAULT 0
     )
     ''',
     '''
@@ -66,6 +70,17 @@ TABLES = (
     ''',
     '''
     CREATE TABLE IF NOT EXISTS waitlist (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        username TEXT,
+        full_name TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (event_id, user_id)
+    )
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS reminder_maybes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         event_id INTEGER NOT NULL,
         user_id INTEGER NOT NULL,
@@ -114,6 +129,10 @@ COLUMN_MIGRATIONS = {
         "admin_only_booking": "INTEGER DEFAULT 0",
         "duration_minutes": "INTEGER",
         "eventbrite_header": "TEXT",
+        "kind": "TEXT DEFAULT 'event'",
+        "end_date": "TEXT",
+        "normalized_end_date": "TEXT",
+        "reminder_signups": "INTEGER DEFAULT 0",
     },
     "scheduled_events": {
         "advance_days": "INTEGER DEFAULT 0",

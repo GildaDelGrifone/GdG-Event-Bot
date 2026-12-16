@@ -30,13 +30,17 @@ Gli amministratori gestiscono il bot tramite il **Gruppo Admin**.
 - **Link nascosti:** puoi scrivere una parola che rimanda a un link (es. *modulo d'iscrizione* con il link al modulo) nei dettagli o nella descrizione: il bot la mantiene cliccabile nella scheda, nel post pubblicato, nelle modifiche (anche dal menu ✏️ Modifica), nei repost e su Eventbrite. Nella storia Instagram resta solo il testo del link.
 - **Modalità Manuale:** Se il bot è disabilitato o non ha catturato un messaggio, puoi forzare la lettura rispondendo al messaggio originale con il comando:
   `/event_process` (oppure `/ep`)
+- **Promemoria (non sono tavoli da gioco):** per avvisi come *Natale in Gilda*, rispondi al messaggio (testo, foto o album) con `/reminder_process`, oppure scrivi il testo dopo il comando. Il testo viene pubblicato così com'è, con in cima `📌 Promemoria: Titolo` e la data, senza Sistema/Host/Posti e senza pulsanti di prenotazione. L'IA legge solo titolo e data; se non la trova, scrivila tu: `/reminder_process 25-12-2026 20:45`. Per un promemoria di più giorni scrivi inizio e fine: `/reminder_process 12-12-2026 14-12-2026` (la fine si cambia poi con `/reminder_edit_end_date` o dal menu **✏️ Modifica → Fine**). Il promemoria ha comunque la storia Instagram e si può pubblicare su Eventbrite; compare in corsivo in `/event_next`, in una sezione `📌 Promemoria` dell'elenco dei posti liberi (fino all'ultimo giorno) e nel recap del primo giorno.
+- **Adesioni ai promemoria (facoltative):** per vedere quante persone verranno, apri le adesioni: scrivi `adesioni` nel comando (`/reminder_process adesioni …`), usa `/reminder_edit_interest aperte` o il pulsante **✏️ Modifica → 🙋 Adesioni**. Il post mostra `🙋 Interessati: N · 🤔 Forse: M` con i pulsanti **[🙋 Ci sarò] [🤔 Forse]** e **[👥 Lista] [➖ Non vengo più]**. Ogni persona dà una sola risposta, nel gruppo non viene scritto nulla e non c'è l'avviso di sovrapposizione con altri eventi. Chiudendo le adesioni i pulsanti spariscono ma le risposte restano. Se il promemoria viene annullato, riattivato o spostato, il bot avvisa sia i «Ci sarò» sia i «Forse».
 
 ### 2. Modificare un Evento (Prima o Dopo la Pubblicazione)
 Il modo più rapido: premi **[✏️ Modifica]** sulla scheda dell'evento nel gruppo admin, scegli il campo (Titolo, Data, Posti, …) e rispondi al messaggio del bot con il nuovo valore. **[🎲 Tipo]** cambia subito tra gioco di ruolo e gioco da tavolo, **[↩️ Indietro]** rimette i pulsanti normali. Per l'immagine usa `/event_edit_image`.
 
 In alternativa, se l'IA ha commesso un errore o i dettagli del tavolo cambiano, puoi correggere i dati in tempo reale **rispondendo al messaggio dell'evento** (l'anteprima nel gruppo admin o il post già pubblicato) con uno di questi comandi. Senza rispondere, metti prima l'ID dell'evento: `/event_edit_title 12 Nuovo titolo` (la scheda dell'evento si aggiorna comunque):
 - `/event_edit_title <Nuovo Titolo>`
-- `/event_edit_date <DD-MM-YYYY HH:MM>` *(es. 05-09-2026 21:00 - calcolerà automaticamente il giorno della settimana)*
+- `/reminder_edit_interest <aperte|chiuse>` *(solo promemoria: apre o chiude i pulsanti 🙋 Ci sarò / 🤔 Forse; senza valore inverte)*
+- `/reminder_edit_end_date <DD-MM-YYYY [HH:MM]|null>` *(solo promemoria: ultimo giorno di un promemoria di più giorni; `null` per tornare a un giorno solo)*
+- `/event_edit_date <DD-MM-YYYY HH:MM>` *(es. 05-09-2026 21:00 - calcolerà automaticamente il giorno della settimana. Se l'evento è già pubblicato, il bot annuncia lo spostamento nel gruppo discussione taggando gli iscritti e scrive a ciascuno in privato; se il giorno cambia, chi è già iscritto a un altro evento quel giorno riceve il solito avviso di sovrapposizione)*
 - `/event_edit_system <Sistema di Gioco>`
 - `/event_edit_host <Nome del Master/Host>`
 - `/event_edit_type <rpg|boardgame>` *(imposta se l'evento è un gioco di ruolo [Master] o gioco da tavolo [Host])*
@@ -47,6 +51,7 @@ In alternativa, se l'IA ha commesso un errore o i dettagli del tavolo cambiano, 
 - `/event_edit_description <Nuova descrizione dell'evento>`
 - `/event_edit_image` *(allega una nuova foto o album in risposta alla scheda evento, o rispondi a una foto con `/event_edit_image <event_id>`)*
 - `/event_regenerate_story` *(rigenera l'immagine della storia Instagram rispondendo alla scheda evento o specificando l'ID)*
+- `/event_discard <ID>` *(o rispondendo alla scheda: scarta subito un evento in attesa di approvazione, come **[Discard]**. Utile se hai cancellato la scheda dalla chat senza scartarlo)*
 - `/event_cancel`, `/event_cancel_eventbrite`, `/event_delete` *(rispondendo alla scheda evento o specificando l'ID: fanno come i pulsanti **[❌ Annulla Evento]**, **[🚫 Annulla su Eventbrite]** e **[🗑️ Elimina evento]**. Il bot risponde con gli stessi pulsanti di conferma e non cambia nulla finché non confermi; dopo la conferma aggiorna anche la scheda dell'evento)*
 
 ### 3. Pubblicare o Annullare
@@ -55,7 +60,7 @@ Sotto l'anteprima dell'evento troverai i pulsanti:
 - **[Discard Event]**: Scarta l'evento. Per 7 giorni resta recuperabile: sulla scheda compare **[↩️ Ripristina]**, che lo rimette in attesa di approvazione; dopo viene eliminato definitivamente.
 
 Se un evento già pubblicato viene cancellato dal Master:
-- Usa il pulsante **[❌ Annulla Evento]**: il bot ti chiede conferma (**[✅ Sì, annulla]** oppure **[↩️ Indietro]**) e non cambia nulla finché non confermi. Dopo la conferma l'evento verrà segnato come `[ANNULLATO]` nel canale pubblico, i posti scenderanno a zero e verrà ignorato nei recap.
+- Usa il pulsante **[❌ Annulla Evento]**: il bot ti chiede conferma (**[✅ Sì, annulla]** oppure **[↩️ Indietro]**) e non cambia nulla finché non confermi. Dopo la conferma l'evento verrà segnato come `[ANNULLATO]` nel canale pubblico, i posti scenderanno a zero e verrà ignorato nei recap. Gli iscritti vengono taggati nel gruppo discussione e ricevono anche un messaggio privato dal bot (lo stesso succede con **[♻️ Riattiva Evento]**). Il messaggio privato arriva solo a chi ha avviato almeno una volta la chat con il bot.
 - **Eliminare un evento annullato:** sulla scheda di un evento annullato c'è **[🗑️ Elimina evento]**. Anche qui il bot chiede conferma (**[✅ Sì, elimina per sempre]** oppure **[↩️ Indietro]**). Dopo la conferma l'evento sparisce per sempre: il post nel canale, il messaggio di prenotazione nel gruppo discussione, le immagini e i dati (prenotazioni comprese). Restano solo i messaggi nella chat admin, e la scheda diventa `🗑️ ELIMINATO`. Gli avvisi già scritti nel gruppo (prenotazioni, annullamento) non vengono cancellati. Se l'evento ha ancora ordini attivi su Eventbrite, prima annullali (**[🔁 Completa annullamento]**); se Eventbrite rifiuta di eliminarlo, il bot non tocca niente e ti avvisa. Se un messaggio non si riesce a cancellare, il bot te lo segnala con il link per farlo a mano.
 
 ### 4. Pubblicare un Evento anche su Eventbrite

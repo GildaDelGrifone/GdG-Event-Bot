@@ -13,11 +13,13 @@ from utils.templates.keyboards import (
     BUTTON_EB_UNMUTE, format_eb_order_button, format_eb_unmute_panel_button,
     BUTTON_REACTIVATE, BUTTON_REFRESH, BUTTON_RESTORE, BUTTON_EDIT_MENU, format_edit_type_button,
     BUTTON_ADMIN_ONLY_BOOKING, format_admin_only_toggle_button,
+    BUTTON_INTEREST_JOIN, BUTTON_INTEREST_LEAVE, BUTTON_INTEREST_MAYBE, format_signups_toggle_button,
     BUTTON_UNBOOK, BUTTON_CALENDAR, BUTTON_RELEASE_SEAT, SUBSCRIBER_FALLBACK_NAME, format_release_seat_button, format_decrement_seat_button, format_eventbrite_order_row_button,
     format_increment_seat_button, format_schedule_advance_button, format_schedule_day_button, format_venue_button,
 )
 from utils.templates.common import ASSOCIATION_ADDRESS
-from utils.templates.edit import EDIT_MENU_FIELDS
+from utils.templates.edit import EDIT_MENU_FIELDS, REMINDER_EDIT_MENU_FIELDS
+from utils.event_kinds import is_reminder, reminder_signups_open
 from utils.templates.subscribers import format_reservation_subscriber_display
 from utils.date_utils import google_calendar_url
 
@@ -67,11 +69,19 @@ def _edit_menu_button(event_id):
 
 
 def get_edit_menu_keyboard(event):
-    """✏️ Modifica: one button per editable field (two per row), the type toggle and ↩️ Indietro."""
+    """✏️ Modifica: one button per editable field (two per row), the type toggle and ↩️ Indietro.
+
+    A reminder gets only its own fields (title, start, end, text) and ↩️ Indietro."""
     event_id = event['id']
+    fields = REMINDER_EDIT_MENU_FIELDS if is_reminder(event) else EDIT_MENU_FIELDS
     buttons = [InlineKeyboardButton(label, callback_data=f"editfield_{event_id}_{key}")
-               for key, label, _cmd, _hint in EDIT_MENU_FIELDS]
+               for key, label, _cmd, _hint in fields]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    if is_reminder(event):
+        rows.append([InlineKeyboardButton(format_signups_toggle_button(reminder_signups_open(event)),
+                                          callback_data=f"editinterest_{event_id}")])
+        rows.append([InlineKeyboardButton(BUTTON_BACK, callback_data=f"editback_{event_id}")])
+        return InlineKeyboardMarkup(rows)
     rows.append([InlineKeyboardButton(format_edit_type_button(event.get('is_roleplay')), callback_data=f"edittype_{event_id}")])
     rows.append([InlineKeyboardButton(format_admin_only_toggle_button(is_admin_only_booking(event)),
                                       callback_data=f"editadminbook_{event_id}")])
@@ -250,8 +260,12 @@ def accepts_waitlist(event):
 
 
 def get_event_booking_keyboard(event_id, event=None, bot_username=None):
+    """Booking buttons of the channel post and discussion reply. A reminder has none, or the sign-up buttons when an
+    admin opened its sign-ups (get_reminder_interest_keyboard)."""
     if event is None:
         event = get_event(event_id)
+    if is_reminder(event):
+        return get_reminder_interest_keyboard(event_id, event, bot_username) if reminder_signups_open(event) else None
 
     admin_only = is_admin_only_booking(event)
     if admin_only:
@@ -301,10 +315,35 @@ def _calendar_button(event, label=BUTTON_CALENDAR):
     return InlineKeyboardButton(label, url=url) if url else None
 
 
+def _list_url(event_id, bot_username):
+    if bot_username is None:
+        bot_username = config.TELEGRAM_BOT_USERNAME
+    return f"https://t.me/{bot_username.lstrip('@')}?start=subs_{event_id}" if bot_username else None
+
+
+def get_reminder_interest_keyboard(event_id, event, bot_username=None):
+    """A reminder with open sign-ups: [🙋 Ci sarò] [🤔 Forse] / [👥 Lista] [➖ Non vengo più]."""
+    second_row = []
+    list_url = _list_url(event_id, bot_username)
+    if list_url:
+        second_row.append(InlineKeyboardButton(BUTTON_LIST, url=list_url))
+    second_row.append(InlineKeyboardButton(BUTTON_INTEREST_LEAVE, callback_data=f"remleave_{event_id}"))
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(BUTTON_INTEREST_JOIN, callback_data=f"remjoin_{event_id}"),
+         InlineKeyboardButton(BUTTON_INTEREST_MAYBE, callback_data=f"remmaybe_{event_id}")],
+        second_row,
+    ])
+
+
 def get_reminder_keyboard(event):
-    """Day-of reminder DM: release a seat (dmunbook_<id>, not on admin-only events) and add the event to Google Calendar."""
+    """Day-of reminder DM: release a seat (dmunbook_<id>, not on admin-only events) and add the event to Google Calendar.
+
+    On a reminder the release button reads ➖ Non vengo più and appears only while its sign-ups are open."""
     row = []
-    if not is_admin_only_booking(event):
+    if is_reminder(event):
+        if reminder_signups_open(event):
+            row.append(InlineKeyboardButton(BUTTON_INTEREST_LEAVE, callback_data=f"dmunbook_{event['id']}"))
+    elif not is_admin_only_booking(event):
         row.append(InlineKeyboardButton(BUTTON_RELEASE_SEAT, callback_data=f"dmunbook_{event['id']}"))
     calendar = _calendar_button(event)
     if calendar:
